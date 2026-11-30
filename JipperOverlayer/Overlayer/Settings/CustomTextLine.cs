@@ -12,6 +12,7 @@ public class CustomTextLine
 {
     /// <summary>模板内容，语法同「文本模板」分区（{Tag} / {Tag:0.00} / {Tag(1)}）。</summary>
     public string Template = "";
+    public Animation.TextAnimationGraph AnimationGraph;
 
     /// <summary>关闭后该行不显示，但保留配置。</summary>
     public bool Enabled = true;
@@ -82,10 +83,19 @@ public class CustomTextLine
     public void Normalize()
     {
         Template ??= "";
+        OffsetX = FiniteOr(OffsetX, 0f);
+        OffsetY = FiniteOr(OffsetY, 0f);
+        WrapWidth = FiniteOr(WrapWidth, 456f);
+        LineSpacing = FiniteOr(LineSpacing, 0f);
+        CharSpacing = FiniteOr(CharSpacing, 0f);
+        ParagraphSpacing = FiniteOr(ParagraphSpacing, 0f);
+        Height = FiniteOr(Height, 30f);
+        RotZ = FiniteOr(RotZ, 0f);
         // 手改 JSON 可能填了越界下标：渲染层按当前字体表取值时再做边界保护，
         // 这里只把明显非法的负值（-1 以外）拉回跟随主区域。
         if (FontIndex < -1) FontIndex = -1;
         if (FontSize < 0) FontSize = 0;
+        if (FontSize > 200) FontSize = 200;
         if (StackTarget < 0 || StackTarget > 3) StackTarget = 0;
         if (WrapWidth < 0f) WrapWidth = 0f;
         if (WrapWidth > 4000f) WrapWidth = 4000f;
@@ -102,6 +112,9 @@ public class CustomTextLine
         Effect ??= new TextEffectConfig();
         TextColor ??= new ColorCache(Color.white);
     }
+
+    private static float FiniteOr(float value, float fallback)
+        => float.IsNaN(value) || float.IsInfinity(value) ? fallback : value;
 
     public static void NormalizeAll(List<CustomTextLine> lines)
     {

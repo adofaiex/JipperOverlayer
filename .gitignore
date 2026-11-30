@@ -34,6 +34,10 @@ tools/VerifyGameApi/bin/
 tools/VerifyGameApi/obj/
 tools/TemplateEngineTest/bin/
 tools/TemplateEngineTest/obj/
+tools/GameScriptPatchTest/bin/
+tools/GameScriptPatchTest/obj/
+tools/BuiltinTemplateGeneratorTest/bin/
+tools/BuiltinTemplateGeneratorTest/obj/
 
 # ===== Local agent scratch / session logs =====
 .dsh-meow/
@@ -41,6 +45,10 @@ tools/TemplateEngineTest/obj/
 session.jsonl
 .tmp-*/
 .tmp-shot.png
+
+# ===== Planning repro build outputs =====
+.planning/**/bin/
+.planning/**/obj/
 
 # ===== Local deployment staging (release DLLs + debug crops) =====
 deploy-output/

@@ -21,6 +21,34 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Jint" Version="[4.18.0]" PrivateAssets="all" />
+    <!-- Use NuGet's runtime implementations, not possibly different compile/reference DLLs. -->
+    <ScriptRuntimePackage Include="Jint;Acornima;System.Buffers;System.Memory;System.Numerics.Vectors;System.Runtime.CompilerServices.Unsafe" />
+    <EmbeddedResource Include="assets\ScriptRuntime.Licenses.txt" LogicalName="JipperOverlayer.ScriptRuntime.Licenses.txt" />
+  </ItemGroup>
+
+  <Target Name="EmbedScriptRuntime" AfterTargets="ResolveReferences" BeforeTargets="PrepareResources">
+    <ItemGroup>
+      <_ScriptRuntimeDll Include="@(RuntimeCopyLocalItems)"
+                         Condition="'%(RuntimeCopyLocalItems.Extension)' == '.dll' And ('%(RuntimeCopyLocalItems.NuGetPackageId)' == 'Jint' Or '%(RuntimeCopyLocalItems.NuGetPackageId)' == 'Acornima' Or '%(RuntimeCopyLocalItems.NuGetPackageId)' == 'System.Buffers' Or '%(RuntimeCopyLocalItems.NuGetPackageId)' == 'System.Memory' Or '%(RuntimeCopyLocalItems.NuGetPackageId)' == 'System.Numerics.Vectors' Or '%(RuntimeCopyLocalItems.NuGetPackageId)' == 'System.Runtime.CompilerServices.Unsafe')" />
+      <ReferenceCopyLocalPaths Remove="@(_ScriptRuntimeDll)" />
+      <_ScriptRuntimeDotNetDll Include="@(_ScriptRuntimeDll)" Condition="$([System.String]::Copy('%(_ScriptRuntimeDll.NuGetPackageId)').StartsWith('System.'))" />
+      <EmbeddedResource Include="@(_ScriptRuntimeDotNetDll->'%(RootDir)%(Directory)..\..\LICENSE.TXT')">
+        <LogicalName>JipperOverlayer.ScriptRuntime.%(_ScriptRuntimeDotNetDll.NuGetPackageId).LICENSE.TXT</LogicalName>
+      </EmbeddedResource>
+      <EmbeddedResource Include="@(_ScriptRuntimeDotNetDll->'%(RootDir)%(Directory)..\..\THIRD-PARTY-NOTICES.TXT')">
+        <LogicalName>JipperOverlayer.ScriptRuntime.%(_ScriptRuntimeDotNetDll.NuGetPackageId).THIRD-PARTY-NOTICES.TXT</LogicalName>
+      </EmbeddedResource>
+      <EmbeddedResource Include="@(_ScriptRuntimeDll)">
+        <LogicalName>JipperOverlayer.ScriptRuntime.%(_ScriptRuntimeDll.Filename).dll</LogicalName>
+        <WithCulture>false</WithCulture>
+      </EmbeddedResource>
+    </ItemGroup>
+    <Error Condition="'@(_ScriptRuntimeDll->Count())' != '@(ScriptRuntimePackage->Count())'"
+           Text="The script runtime dependency list changed; update embedding and ScriptRuntimeAssemblies together." />
+  </Target>
+
+  <ItemGroup>
     <!-- Game / loader assemblies: reference-only, never copied to output -->
     <Reference Include="0Harmony">
       <HintPath>..\Libs\0Harmony.dll</HintPath>

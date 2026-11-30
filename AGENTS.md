@@ -34,6 +34,46 @@ ADOFAI 游戏内 overlay 模组（C#，双加载器：Unity Mod Manager + MelonL
   状态（2026-11-18）：`c54437c` 已推送；游戏目录已部署最新 DLL（三点哈希一致），等游戏内实测音高 tag / 字体 / 隐藏标题。
 - 上一任务（分隔符逐项自定义 + coop XScore 差 2 分）已完成并推送：commit `374d30b`。
 
+## 2026-11-21 全仓审阅后续
+- 用户已授权继续处理审阅列出的六项问题；现有 JS / 动画 / CJK 未提交工作保留。
+- 已写入：连击/Timing/BPM 数据生产与内置显示解耦、FPS 独立取样、普通 tag 周期刷新、判定模板底色随绑定保存、主栈文本求值后仅重排布局、ColorRange 顶格色参数位置、MaxPossibleCombo 按当前连击计算。BPM 同时调整为先发布新缓存再求模板，避免读到上一击。
+- `TemplateEngineTest` 直接链接生产补丁注册、命中逻辑、采样、布局和 Combo/FPS tag；保留 Unity/游戏边界桩。当前 Release 主工程/双加载器零警告零错误；模板检查与 Harmony 脚本检查通过。游戏内画面及真实输入链仍待实测，不能把构建/桩测试视为游戏内修复完成。未 commit / push。
+- 验证细目：生产模板 62 项、数据/布局 54 项通过；游戏 API 116 项检查、0 缺失。2026-11-21 15:54 已经 `tools/deploy-to-game.ps1` 部署，主 DLL 的 bin / deploy-output / 游戏三点 SHA256 均为 `B2BA5959C54679EF29591F66AE314C7882264D841F8DCF7F974899B271BDCC07`，UMM loader 三点也一致。游戏已启动，日志确认 r150 / 模组 Active / 129 tag，设置面板正常展开；仅属加载冒烟检查，六项场景仍需继续验证。游戏保持运行。
+- 同日用户反馈 FPS 更新过快：实际配置 `FPSRefreshRate=1.0`，`FpsTemplate` 使用普通 `{Fps:0.00}`。已用实际 `UpdateFPS` + 模板引擎复现通用 10Hz tick 绕过专用计时器；新增 `refreshOnTick` 绑定标志，FPS 行由自身计时器刷新普通内容，动画仍逐帧。`UpdateFPS` 移至 Performance 分片以便直接链接生产代码测试；当前生产模板 65 项、数据/布局 62 项、脚本测试通过，主工程/双加载器 Release 零警告零错误。16:15 经脚本部署，主 DLL 三点 SHA256 更新为 `515042FEB916AB43240D8772BD8735E835EC04CE1AF96C402B0A64B71864EE5E`；部署前检查游戏进程已退出（代理未关闭游戏），新 DLL 待下次启动做游戏内验证。未 commit / push。
+- 后续已启动部署后的游戏（PID 18964），日志确认模组 Active / 129 tag，画面确认已进入编辑器的未保存直线图。界面工具持续返回 `user input was detected in this window`，无法稳定继续播放验证；已停止界面输入并保持游戏运行。实际 FPS 间隔、隐藏内置行后的真实输入采样及多行栈画面仍未验收，不得把加载成功视为六项场景全部通过。
+- 同日用户要求防回归审阅：常规检查仍全过，但独立复现发现 3 个未解决边界——伪 BPM 缓存区间内重新开启 BPM 不补画、普通 live 模板令不变 BPM 每击重建、MaxPossibleCombo 的剩余格仍计入不增长连击的转中旋；另从 HEAD 确认分组行禁用仍占位/忽略固定高度为既有问题。证据与复现位于 `.planning/2026-11-21-regression-review/`。本次仅补测试边界输入和审阅记录，未追加生产逻辑修改或部署，不得称当前版本已无问题。
+- 随后用户授权继续修正上述四项：BPM 保留数值快照与待补画标志，缓存区间内恢复显示不重新探测；普通 live 模板复用既有周期刷新入口，动画仍保持逐帧/命中触发；MaxPossibleCombo 改为统计实际可增长连击的后续地板，排除 midspin，自动地板跟随 EnableAutoCombo；主栈与分组行共用 CustomTextLayout 可见性/高度规则。生产模板 65 项、数据/布局 62 项、新增审阅回归 24 项及独立复现 6 项均通过；Release 主工程/双加载器 0 警告/0 错误，Harmony 脚本通过、API 116 项/0 缺失。以上是自动化证据，Unity/游戏边界仍有桩。
+- 17:53 已经仓库脚本部署本轮产物，主 DLL 的 bin / deploy-output / 游戏三点 SHA256 为 `730EFCEAF290746DE9EDAE81AB90167B8584A935BD9C847FA38DD00FFE928517`，UMM loader 三点为 `072D119B9C624FE420544FE63F4D2754F5489B4879770D2A8FC01E9873B69219`。PID 13368 曾确认实际编辑器播放、失败后 FPS 更新和判定紫色保留；该进程后续已不在运行，不得继续将它当作当前进程。
+- 后续重新读取实际状态：游戏当前 PID 9536（18:54:59 启动），日志确认 Active / 129 tag，当前主 DLL 三点哈希仍与上条一致。实际编辑器播放后 FPS 行出现并有数值保持/后续更新；Settings.json 仍为 ShowFPS=true / FPSRefreshRate=1.0，模板仍用普通 `{Fps:0.00}`。连续截图支持未再按通用 10Hz 改写，但不能作为精确一秒间隔的测量。期间其他设置面板被打开，代理已停止界面输入，游戏保持运行。伪 BPM 跨格补画、隐藏内置行后的真实输入采样、分组固定高度/多行栈仍未逐项实机验收；未 commit / push。
+- 再次继续时 PID 9536 仍在，面板自行切换且一次输入返回 unknown screenshotId；重新观察后未重试输入。独立增补 10 项回归（周期刷新玩家上下文/底色、停用与非游玩跳过、FPS 隐藏/重显计时），TemplateEngineTest 全部通过：生产模板现为 72、数据/布局 65、审阅回归 24。本段未改生产逻辑或重新部署，三个游戏内组合场景仍待验收。
+- 后续确认为其他实机渲染正在占用游戏；已只读等待并由日志确认视频完成。PID 9536 随后退出（非代理关闭），重新启动后当前进程为 PID 30012（2026-11-21 19:18:13）。用户随后用物理 Escape 停止 Computer Use，代理立即停止输入；自动目标续跑不能当作用户恢复界面控制的许可。当前阶段为实机验收受阻，等待用户明确恢复电脑操作；三个场景未完成，不能把目标标成完成。游戏保持运行，不关闭或重启；未 commit / push。
+
+## 2026-11-24 全量改动审阅补充
+- 本轮继续审阅全部未提交源码、测试、脚本、项目配置和文档；保留工作树原有 JS / 动画 / CJK 改动，未 commit / push、未部署、未启动或操作游戏。
+- 补修：EasedValue/MovingMan 按玩家隔离动画状态并在新局重置；MovingMan 首次静止为默认值；模板/特效拒绝非有限数值；自定义行 NaN/Infinity 字段和 JSON null 列表归一化；导入判定时间窗按 XPerfect 有效性惰性生成；动画图编辑器回退位置有界扫描、避免坐标上限死循环；BPM 与 Timing/HitOffset 颜色设置强制重绘；禁用/隐藏过渡复位标签门控和隐藏标题状态。
+- 自动化最新结果：TemplateEngineTest 生产模板 90、数据/布局 65、审阅回归 29；独立 Repros 6/0；GameScriptPatchTest 通过；实际 DLL 嵌入式 JavaScript runtime smoke 通过（`2 + 3 = 5`）；r150 Release 主工程/UMM/Melon 0 警告 0 错误，r148 临时基线主工程 0 错误（3 条 NuGet/游戏 DLL 依赖冲突警告）、UMM/Melon loader 0 警告 0 错误；VerifyGameApi r150 116 checked / 0 missing、r148 110 checked / 0 missing；`git diff --check` 仅 LF/CRLF 提示。仍待用户恢复电脑操作完成三个真实游戏组合场景；构建/桩测试不能替代实机验收。
+
+## 2026-11-25 引用审阅后继续复核
+- 用户引用“审查项目全部改动”会话后，继续核对当前全部改动及后续审阅记录；本轮未改生产逻辑、未 commit / push、未部署、未启动或操作游戏。
+- 新增未解决 P2：动画图 `TagChange` 监听组合 tag（如 `MyCombo = {Combo}`）时，暂停会从数值字符串变成原始占位符，恢复再变回数值，数据不变也触发两次动画。原因是 `EvaluateTrigger` 只检查内置 tag 门控，组合展开的直接求值没有持续的冻结上下文。
+- 独立生产源码复现位于 `.planning/2026-11-21-regression-review/AnimationRepros/`，最初 2 passed / 2 failed，目标续跑后扩展为 3 passed / 3 failed：内置 tag 暂停、组合 tag 真实数值变化、普通文本表面的组合 Pulse 对照通过；组合 tag 暂停/恢复误触发，以及动画直接读取组合 Pulse 时状态每次重建导致漏触发。归入同一 P2。保留现有 TMP/时钟边界桩，需要真实画面实测，不得称新问题已修复。
+- 本轮常规检查：生产模板 90、数据/布局 65、审阅回归 30，既有独立 Repros 6/0、GameScriptPatchTest 通过；r150 主工程/UMM/Melon Release 0 警告/0 错误、API 116 checked / 0 missing，diff 检查只有换行提示。三个既有真实游戏组合场景仍待用户恢复电脑操作。
+- 本次“检查全部改动”的审阅交付已完成：最终清单 65 个改动文件（56 个 C#，排除 .planning），源码/设置/测试/文档/项目/CI 均已归入 `.planning/2026-11-21-regression-review/review-coverage.md`。主 DLL 的六个脚本依赖与九份许可证/声明资源已核对，CI 两种包均携带主 DLL。保留上述未解决 P2；该完成状态只表示审阅交付完成，既有修复任务与真实游戏验收仍未完成。未改生产逻辑、未 commit / push、未部署或操作游戏。
+
+## 2026-11-25 再次全量独立复核
+- 再次收到“检查全部改动”后，覆盖当前 65 个改动文件（56 C#，排除 .planning），未修改生产逻辑。确认新增 P2 两项：组合 tag 展开为字符串，`TemplateNodes.Number` 拒绝数值字符串，导致 `If` / `Pulse` 数值条件原文保留；JS 原生 `Array.join` 在宿主回查前构造完整结果，安全小复现拒绝前仍分配约 8.44MB，超过 1MiB 预算（失败后每玩家 1 秒重试，不是10Hz）。另有 P3：r148 无 XPerfect 时导入时间窗多出空行，属于静态字符串链结论，需用户实测布局。
+- 既有组合 tag 动画上下文 P2 仍复现（3 通过 / 3 失败）；新数值条件复现 3 通过 / 2 失败，内存预算复现退出 1。证据和可复跑脚本为 `.planning/2026-11-21-regression-review/review-2026-11-25-repeat.md` / `ReviewRepros.ps1`。未执行大规模分配或 OOM 测试，不声称实机已卡顿/崩溃。
+- 常规验证重跑通过：生产模板 90、数据/布局 65、审阅回归 30、独立 Repros 6、GameScriptPatchTest、API r150 116 checked / 0 missing；主工程/UMM/Melon Release 0 警告 / 0 错误，diff 检查仅原有换行提示。当前共 3 项 P2（含既有）与 1 项 P3 未解决；本次审阅交付完成，真实游戏三项组合验收仍待用户恢复电脑操作。未 commit / push、未部署、未启动或操作游戏。
+
+## 2026-11-25 JS tag 原生扩张专项续修
+- 接续用户明确请求“修复自定义 JS tag 的扩张型原生操作在分配前缺少内存限制的问题，并补充回归测试”，只处理这项实现与验证，保留此前未提交工作。
+- 现有原生防护之外补上：延迟字符串物化、JSON 首次/逐项属性枚举与数量相关快照预留、String.match/search/matchAll 隐式构造预检；共享真实原生构造器在私有闭包中保留。显式构造也先预留编译空间。
+- 独立复审指出 RegExp(r) 复制导致身份/lastIndex 丢失、Symbol.match getter 被跳过，以及 JSON 断言可假绿。已取得构造差分先红后绿证据；保留原生既有正则内部槽及 getter/转换次序。JSON 改为逐次消费预留，分别删除三处保护的隔离副本均被测试捕获（3/3），未对生产文件应用反向变更。
+- 最新源码验证：原生顺序3、隐式构造/捕获4、正则分派/构造原生差分45、JSON枚举2、兼容检查51；生产模板142、数据/布局65、既有回归30及动画/CJK检查全过。最新 Release 主工程/UMM/Melon 0警告/0错误；补丁套件通过，导入10/0，API r150 116/0，diff检查仅原有换行提示。
+- 新增 tools/TemplateEngineTest/VerifyBuiltScriptRuntime.ps1，直接加载实际 net481 主DLL/嵌入依赖，Windows CI已接入。最新 .NET10 PowerShell 实测：12扩张拒绝、1首次增长拒绝、9正常对照全过；join 180056B，最大456792B，均低于1048576B。主DLL SHA256为824771C744B44BBC1408B5731D683B4D04F7EFE0EF0E4C976318145EFD14E1DB（非游戏部署哈希）。
+- README明确正则仍为保守子集（pattern128/input127/1capture/2quantifiers等）；不是所有JS操作的OS级硬内存隔离。具体证据见 .planning/2026-11-21-regression-review/fix-2026-11-25.md 和 NativeBudgetMutants/。
+- 当前专项实现、自动化与独立定点复核已完成：此前 RegExp 身份/lastIndex、Symbol.match getter 两项构造问题及 JSON 测试缺口，本轮未再复现；45项差分与预留检查通过，复核另做5条小输入与原生Jint一致，未发现新的具体普通语义遗漏。复核未独立重跑扩张或mutation用例，不是所有原生操作/硬内存隔离认证。Unity/Mono与三个既有真实游戏组合场景未验收。未commit/push，未部署，未启动或操作游戏。
+
 ## 事实锚点（2026-09-18 核实）
 - `CHANGELOG.md` 共 324 行，顶部为 `## Unreleased`。以实际 read 结果为准。
 

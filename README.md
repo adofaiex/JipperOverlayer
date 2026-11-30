@@ -19,7 +19,7 @@ An in-game overlay mod for **A Dance of Fire and Ice (ADOFAI)** that displays pr
 - **Progress Bar** — Visual progress indicator
 - **Extended Overlay** — Extended overlay with FPS, State, Death count, Start position, Timing analysis, Debug text hiding
 - **Co-op Support** — Per-player display for multiplayer
-- **Tag Templates** — Rewrite every readout as a free-form template over 117 tags (`{Progress:0.00}`, `{MarginCombo(XP)}`, gradient colour via `{ColorRange(...)}`, smoothed values via `{EasedValue(...)}`); game values freeze outside a level instead of flashing 0; searchable in-panel tag reference with one-click copy and ready-made examples
+- **Tag Templates** — Rewrite every readout as a free-form template over 129 built-in tags (`{Progress:0.00}`, `{MarginCombo(XP)}`, gradient colour via `{ColorRange(...)}`, smoothed values via `{EasedValue(...)}`); game values freeze outside a level instead of flashing 0; searchable in-panel tag reference with one-click copy and ready-made examples
 - **Custom Text Lines** — Add as many extra overlay lines as you want: flow with the main column or free-position anywhere, per-line font size, alignment, style, and independent shadow/outline
 - **Text Effects** — Global shadow (TMP Underlay) and outline with toggles, RGBA color pickers, Width/Softness sliders
 - **Per-Section Fonts** — Independent font and font-size per overlay slot (Main, BPM, Judgement, Combo, Timing, Attempt)
@@ -32,9 +32,27 @@ An in-game overlay mod for **A Dance of Fire and Ice (ADOFAI)** that displays pr
 
 ## Tag Templates & Custom Text
 
+- **Conditional text**: `{If(IsPaused, "Paused", "Combo {Combo}")}` or `{If(Combo >= 100, "Milestone!", "")}`. Supports `!`, `==`, `!=`, `<`, `<=`, `>`, `>=`; for text comparison use quotes, e.g. `{If(State == "Waiting", "Ready", "")}` (state text follows the game language). Only the selected branch is evaluated.
+- **Triggered animation**: `<size={Pulse(Combo >= 100,108,140,300,OutExpo):0.##}>{Combo}</size>` pulses from 140 back to 108 over 300 ms. The first observation sets the baseline; a later false-to-true transition triggers one pulse, and a false condition rearms it. State is independent per row and co-op player.
+- **Custom JavaScript**: in **Custom tags**, add a named entry, mark it **JS**, and enter an expression such as `tag("Combo") >= 100 ? "Milestone!" : ""`. Reference it as `{YourTag}`. JavaScript is opt-in and can only read built-in tag values and return a primitive, with execution limits; disabled or failed scripts leave the placeholder visible.
+
+JS tag safety limits: 4,096 source/result characters, 4,096 array-like entries, and 16,384 characters per guarded native intermediate string. Guarded joins, padding, replacement, raw strings and JSON reserve space before growing their buffers; they also poll the existing 1 MiB evaluation allocation budget. Regular expressions use a conservative subset: at most 128 pattern characters, 127 input characters, one capture and two quantifiers; nested/quantified groups, alternation, counted repeats, lookarounds, backreferences, Unicode property escapes and the `d` flag are unavailable. Dynamic RegExp arguments are coerced once and checked before compilation; subclassing and `compile()` are disabled. Unsupported/oversized operations reject the script instead of constructing the full expanded result. These in-process guards are not an OS-level memory sandbox; framework initialization and Unity/Mono behavior need separate validation.
+
+To check the built main DLL and its embedded runtime from a fresh PowerShell process after building Release: `pwsh -NoProfile -File tools/TemplateEngineTest/VerifyBuiltScriptRuntime.ps1`. The source-linked budget, ordering and compatibility regressions run with `dotnet run --project tools/TemplateEngineTest -c Release`.
+
+### Text mesh animation graphs
+
+Add a Custom Text Line, for example `Combo <anim=count>{Combo}</anim>`, then create a graph for that row in **Text animation nodes**. Add **Trigger → Tween → Output**; click an output port then an input port to connect them. Choose **Condition**, tag `Combo`, comparison `GreaterOrEqual`, and value `100`; set the tween to **Scale**, `1.4 → 1` in `0.3` seconds, and set the Output span to `count`. The number animates without reflowing adjacent text. An empty output span targets the whole row. Delay and branching allow sequential and parallel clips. Preview can play the enabled graph on the visible row; use the loader’s save action to persist the graph.
+
+### Advanced JS game patches
+
+This separate, local-only panel defaults to disabled. Enter the exact managed signature, e.g. `SomeGameType::Method(System.Int32)`, then enable and apply explicitly once. Startup restores only the last successfully applied snapshot from `GameScriptPatches.json`, never pending edits in `Settings.json`. Turning the feature off persists immediately; unchecking or removing an entry withdraws only that entry; other applied entries continue to run. Missing or invalid targets are reported without trying alternative methods. Prefix: `getArg(i)`, `setArg(i, value)`, `skip()` for void or `skip(value)` for a return value. Postfix: `getArg(i)`, `ranOriginal()`, `getResult()`, `setResult(value)`. Both phases can call `argCount()`. Only by-value primitives and primitive/void results on managed methods in the game assembly are supported. Scripts do not get filesystem, network, or CLR access. Do not use behavior-changing patches for ranked or shared play. Disabling removes this feature’s Harmony patches without removing other owners’ patches.
+
 Every readout (progress, accuracy, judgement, ...) accepts a **template** that replaces its whole line, and any number of extra lines can be added under **Custom Text Lines** (stacked after the main column, or free-positioned anywhere on screen).
 
-Syntax: `{Tag}` - `{Tag:0.00}` for decimal places - `{Tag(1)}` for the co-op player index - `{{` / `}}` for literal braces. The settings panel (`Text Templates`) lists all 117 tags grouped by category with localized (English / 한국어 / 中文) descriptions, a search box, and click-to-copy names, plus ready-made example templates.
+Tag data continues updating when its corresponding built-in row is hidden. Ordinary template values refresh at about 10 Hz; the built-in FPS row keeps its configured FPS refresh interval. Animation effects refresh every frame. In custom rows, `{Fps(1000)}` holds a one-second window average when a slower FPS readout is wanted. Custom stacks reflow after text evaluation, skip hidden rows, and use either preferred or configured fixed heights. `{MaxPossibleCombo}` extends the current streak with remaining streak-counting floors: midspins are excluded and automatic floors follow the auto-combo setting. A broken earlier streak does not inflate it.
+
+Syntax: `{Tag}` - `{Tag:0.00}` for decimal places - `{Tag(1)}` for the co-op player index - `{{` / `}}` for literal braces. The settings panel (`Text Templates`) lists all 129 built-in tags grouped by category with localized (English / 한국어 / 中文) descriptions, a search box, and click-to-copy names, plus ready-made example templates. `If` and `Pulse` are template nodes listed separately.
 
 Example - a progress line that fades from red to green and glides between updates:
 

@@ -5,4 +5,18 @@
     <LangVersion>12</LangVersion>
     <Nullable>disable</Nullable>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../JipperOverlayer/Overlayer/Tags/TemplateEngine.cs;../../JipperOverlayer/Overlayer/Tags/TemplateNodes.cs;../../JipperOverlayer/Overlayer/Tags/TagArgParser.cs;../../JipperOverlayer/Overlayer/Tags/TagAttribute.cs;../../JipperOverlayer/Overlayer/Tags/TagManager.cs;../../JipperOverlayer/Overlayer/Settings/CustomTagDef.cs;../../JipperOverlayer/Overlayer/Tags/ScriptTagRuntime*.cs;../../JipperOverlayer/Overlayer/CjkGlyphCalibration.cs;../../JipperOverlayer/Overlayer/Animation/TextAnimationGraph.cs;../../JipperOverlayer/Overlayer/Animation/TextAnimationProgram.cs;../../JipperOverlayer/Overlayer/Animation/TextAnimationPlayer.cs;../../JipperOverlayer/Overlayer/Animation/TextAnimationWire.cs" />
+    <Compile Include="../../JipperOverlayer/Overlayer/Scripting/PatchTagValues.cs;../../JipperOverlayer/Overlayer/Scripting/GameScriptPatch.cs" />
+    <Compile Include="../../JipperOverlayer/Overlayer/Tags/TagExpressionBuilder.cs" />
+    <Compile Include="../../JipperOverlayer/Overlayer/Tags/GameTags.Combo.cs;../../JipperOverlayer/Overlayer/Tags/ComboMath.cs;../../JipperOverlayer/Overlayer/Tags/GameTags.Performance.cs;../../JipperOverlayer/Overlayer/Tags/GameTags.Effects.cs;../../JipperOverlayer/Overlayer/Tags/FpsTracker.cs" />
+    <Compile Include="../../JipperOverlayer/Overlayer/Features/PatchLogic.cs;../../JipperOverlayer/Overlayer/Features/V136Patches.cs;../../JipperOverlayer/Overlayer/Features/V141Patches.cs" />
+    <Compile Include="../../JipperOverlayer/Overlayer/Extensions/ExtendedOverlayModule.Sampling.cs;../../JipperOverlayer/Overlayer/Extensions/ExtendedOverlayModule.Layout.cs;../../JipperOverlayer/Overlayer/Extensions/CustomTextLayout.cs;../../JipperOverlayer/Overlayer/Settings/CustomTextLine.cs" />
+    <Compile Include="../../JipperOverlayer/Overlayer/Extensions/ExtendedOverlayModule.Performance.cs" />
+    <Compile Include="../../JipperOverlayer/Overlayer/TextTypes.cs;../../JipperOverlayer/Overlayer/Settings/DisplayElement.cs" />
+    <Compile Include="../../JipperOverlayer/Overlayer/Util/AccuracyMath.XScore.cs;../../JipperOverlayer/Overlayer/Features/XScorePatches.cs" />
+    <Compile Include="../../JipperOverlayer/Overlayer/Util/BpmCalculator.cs;../../JipperOverlayer/Overlayer/Util/NativeXAccuracyCalculator.cs;../../JipperOverlayer/Overlayer/Extensions/BpmSettings.cs" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="Jint" Version="[4.18.0]" />
+  </ItemGroup>
 </Project>

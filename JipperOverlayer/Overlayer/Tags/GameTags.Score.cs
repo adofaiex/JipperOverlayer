@@ -30,7 +30,7 @@ internal static partial class GameTags
 
     /// <summary>
     /// XScore 四值：x = 当前分，max = 已判定计分格满分，potX = 潜力分，potTotal = 潜力满分。
-    /// 原生可用时 max 与 potTotal 都取自游戏 maxXScore（全图满分），
+    /// 原生当前分/全图满分保持原值；当前满分扣掉非推进额外按键，
     /// 与 OverlayTextManagerNormal.UpdateXScore / Coop.SetXScore 同源。
     /// </summary>
     internal static void GetXScoreValues(int player, out int x, out int max, out int potX, out int potTotal)
@@ -39,9 +39,10 @@ internal static partial class GameTags
         int seqId = PlayerSeqId(player);
         int judged = AccuracyMath.GetJudgedTiles(hits, seqId);
         int remaining = AccuracyMath.GetRemainingTiles(seqId);
-        if (AccuracyMath.TryGetNativeXScore(TrackerFor(player), out x, out int mapMax))
+        var tracker = TrackerFor(player);
+        if (AccuracyMath.TryGetNativeXScore(tracker, out x, out int mapMax))
         {
-            AccuracyMath.GetXScoreValues(hits, x, mapMax, out max, out potX);
+            AccuracyMath.GetXScoreValues(hits, x, mapMax, out max, out potX, tracker);
             potTotal = mapMax;
             return;
         }
@@ -180,5 +181,5 @@ internal static partial class GameTags
     /// <summary>已判定计分格数（auto 与 midspin 不计分）。</summary>
     [Tag("ScoredTiles")]
     internal static double ScoredTiles(int player = 0)
-        => AccuracyMath.GetScoredJudgedTiles(HitsFor(player));
+        => AccuracyMath.GetScoredJudgedTiles(HitsFor(player), TrackerFor(player));
 }

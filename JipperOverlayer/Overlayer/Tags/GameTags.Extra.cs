@@ -81,17 +81,6 @@ internal static partial class GameTags
     [Tag("PXP")]
     internal static double PureXPerfectCount(int player = 0) => XPerfectCount(player);
 
-    // ===== 连击 =====
-
-    /// <summary>本次尝试内的最大连击（Overlay.UpdateCombo 记录峰值）。</summary>
-    [Tag("MaxCombo")]
-    internal static double MaxCombo() => O?.MaxCombo ?? 0;
-
-    /// <summary>剩余格全部完美时能达到的连击。</summary>
-    [Tag("MaxPossibleCombo")]
-    internal static double MaxPossibleCombo()
-        => (O?.MaxCombo ?? 0) + AccuracyMath.GetRemainingTiles(SeqId);
-
     // ===== BPM：去音高 / 全图峰值 =====
 
     private static double Pitch => GameRefs.SongPitch > 0f ? GameRefs.SongPitch : 1f;

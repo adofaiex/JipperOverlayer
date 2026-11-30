@@ -17,22 +17,12 @@ public class OverlayMono : MonoBehaviour
         if (Overlay == null || !Overlay.GameObject.activeSelf) return;
         // 没有音乐/地图时间文本时无需每帧进入时间计算与格式化路径。
         if (Overlay.TimeDisplayNeeded) Overlay.UpdateTime();
-        // 含动画 tag（EasedValue/MovingMan）的模板需要逐帧求值才有连续动画；
-        // 其余自定义行维持 10Hz 节流（足够跟上 FPS/时间这类标签，又不会每帧跑反射）。
-        if (Overlay.HasAnimatedCustomTexts() || Overlay.ComboTemplateAnimated)
-        {
-            Overlay.RefreshCustomTexts();
-            if (Overlay.ComboTemplateAnimated) Overlay.RefreshComboTemplate();
-        }
-        else
-        {
-            _customTextTimer -= Time.deltaTime;
-            if (_customTextTimer <= 0f)
-            {
-                _customTextTimer = 0.1f;
-                Overlay.RefreshCustomTexts();
-            }
-        }
+        _customTextTimer -= Time.unscaledDeltaTime;
+        bool tick = _customTextTimer <= 0f;
+        if (tick) _customTextTimer = 0.1f;
+        if (tick || Overlay.HasAnimatedCustomTexts()) Overlay.RefreshCustomTexts();
+        Overlay.RefreshDynamicTemplates(tick);
+        Overlay.TickTextAnimations();
         if (Overlay.Canvas)
         {
             // 布局编辑器开着时需要看见并拖拽元素，暂停也不能关 Canvas。

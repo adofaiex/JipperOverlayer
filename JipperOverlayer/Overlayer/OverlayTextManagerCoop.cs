@@ -164,8 +164,7 @@ public class OverlayTextManagerCoop : IOverlayTextManager
         float acc = trackers[i].percentAcc;
         int? playerSeq = GetPlayerSeqID(i);
         float maxAcc = 1 + ((playerSeq ?? GameRefs.CurrentSeqID) - overlay.NoCheckStartTile + 1) * 0.0001f;
-        float xacc = trackers[i].percentXAcc;
-        if (float.IsNaN(xacc)) xacc = 1;
+        float xacc = AccuracyMath.GetDisplayXAccuracy(trackers[i].hitMarginsCount, trackers[i].percentXAcc);
         var type = s.AccuracyTextType;
         int dec = s.AccuracyDecimal;
         string hex = s.Colors.GetAccuracyHex(xacc == 1 ? 1 : acc / maxAcc, xacc == 1);
@@ -207,8 +206,7 @@ public class OverlayTextManagerCoop : IOverlayTextManager
         var s = Main.Settings;
         var trackers = scrMistakesManager.marginTrackers;
         if (trackers == null || i < 0 || i >= trackers.Length || trackers[i] == null) return;
-        float xacc = trackers[i].percentXAcc;
-        if (float.IsNaN(xacc)) xacc = 1;
+        float xacc = AccuracyMath.GetDisplayXAccuracy(trackers[i].hitMarginsCount, trackers[i].percentXAcc);
         var type = s.XAccuracyTextType;
         int dec = s.XAccuracyDecimal;
         string hex = s.Colors.GetXAccuracyHex(xacc, xacc == 1);
@@ -253,18 +251,13 @@ public class OverlayTextManagerCoop : IOverlayTextManager
         int judged = AccuracyMath.GetJudgedTiles(hits, seqID);
         int remaining = AccuracyMath.GetRemainingTiles(seqID);
         var trackers = scrMistakesManager.marginTrackers;
-        bool native = AccuracyMath.TryGetNativeXScore(trackers != null && i < trackers.Length ? trackers[i] : null,
-            out int x, out int mapMax);
+        var tracker = trackers != null && i < trackers.Length ? trackers[i] : null;
+        bool native = AccuracyMath.TryGetNativeXScore(tracker, out int x, out int mapMax);
         int soFarMax, potentialX, potentialTotal;
         if (native)
         {
-            // JRP 口径：分母 = 已判定计分格数 × 2，剩余格只用于潜力值。
-            // 不再用「星球所在格 / currentSeqID」推剩余——那两者在命中瞬间都落后一格，
-            // 会把关卡已打完的局面算成「还剩 1 格」：
-            //   MAX−n = maxXScore − 2×剩余 − x  →  比原生结算少 2 分
-            //   潜力值 = x + 2×剩余            →  比实际最终值多 2 分
-            // 而原生结算（DetailedResults.cs:82-92）的剩余项在非编辑器下恒为 0。
-            AccuracyMath.GetXScoreValues(hits, x, mapMax, out soFarMax, out potentialX);
+            // 与单人/tag 共用每玩家的非推进判定修正，不回读尚未切换的 chosenPlanet。
+            AccuracyMath.GetXScoreValues(hits, x, mapMax, out soFarMax, out potentialX, tracker);
             potentialTotal = mapMax;
         }
         else

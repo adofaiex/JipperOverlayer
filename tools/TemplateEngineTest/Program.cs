@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 
-internal static class TagArgParser
+internal static class LegacyTagArgParser
 {
     public static bool TrySplit(string expr, out string name, out string[] args)
     {
@@ -35,7 +35,7 @@ internal static class TagArgParser
     }
 }
 
-internal static class TagManager
+internal static class LegacyTagManager
 {
     public class Entry
     {
@@ -72,7 +72,7 @@ internal static class TagManager
         {
             if (CustomEvalDepth >= 4) return false;
             CustomEvalDepth++;
-            try { result = Engine.EvaluateKeepContext(ctpl); return result != null; }
+            try { result = LegacyEngine.EvaluateKeepContext(ctpl); return result != null; }
             finally { CustomEvalDepth--; }
         }
         if (!Tags.TryGetValue(name, out var entry)) { Console.WriteLine("  [FAIL] unknown tag " + name); return false; }
@@ -81,7 +81,7 @@ internal static class TagManager
             for (int i = 0; i < args.Length && i < entry.ParamNames.Length; i++)
                 if (args[i].Length > 0 || entry.ParamNames[i] == "player") supplied++;
         if (supplied < entry.RequiredCount)
-        { Console.WriteLine("  [FAIL] missing required (" + supplied + "/" + entry.RequiredCount + ")"); return false; }
+        { Console.WriteLine("  Expected rejection: missing required (" + supplied + "/" + entry.RequiredCount + ")"); return false; }
         var normalized = NormalizeArgs(entry, args);
         result = entry.InvokeMirror(normalized);
         return true;
@@ -125,13 +125,13 @@ internal static class TagManager
     }
 }
 
-internal static class Engine
+internal static class LegacyEngine
 {
     public static string EvaluateKeepContext(string template)
     {
-        var saved = TagManager.CurrentPlayer;
+        var saved = LegacyTagManager.CurrentPlayer;
         try { return Evaluate(template); }
-        finally { TagManager.CurrentPlayer = saved; }
+        finally { LegacyTagManager.CurrentPlayer = saved; }
     }
 
     public static string Evaluate(string template)
@@ -148,8 +148,8 @@ internal static class Engine
                 if (close < 0) { sb.Append(template, i, n - i); break; }
                 var content = template.Substring(i + 1, close - i - 1);
                 i = close + 1;
-                if (!TagArgParser.TrySplit(content, out var name, out var args)) { sb.Append("{" + content + "}"); continue; }
-                if (!TagManager.TryInvoke(name, args, out var value) || value == null)
+                if (!LegacyTagArgParser.TrySplit(content, out var name, out var args)) { sb.Append("{" + content + "}"); continue; }
+                if (!LegacyTagManager.TryInvoke(name, args, out var value) || value == null)
                 { sb.Append("{" + content + "}"); continue; }
                 sb.Append(value);
             }
@@ -184,7 +184,7 @@ internal static class Stub
         double min = (double)a[1];
         double max = (double)a[2];
         string atMax = a.Length > 7 ? (string)a[7] : null;
-        if (!TagManager.TryInvoke(tag, Array.Empty<string>(), out var v)) return "";
+        if (!LegacyTagManager.TryInvoke(tag, Array.Empty<string>(), out var v)) return "";
         double value = (double)v;
         if (!string.IsNullOrEmpty(atMax) && value >= max) return atMax;
         return "FF0000";
@@ -201,29 +201,36 @@ internal static class Program
         Console.WriteLine((ok ? "[PASS] " : "[FAIL] ") + label + " -> '" + actual + "'" + (ok ? "" : "  expect '" + expected + "'"));
     }
 
-    private static void Main()
+    private static void Main(string[] args)
     {
-        TagManager.Register("XAccuracy", new[] { "player" }, new[] { typeof(int) }, new object[] { 0 }, a => (object)Stub.XAccuracy(a));
-        TagManager.Register("XScoreRatio", new[] { "player" }, new[] { typeof(int) }, new object[] { 0 }, a => (object)Stub.XScoreRatio(a));
-        TagManager.Register("Combo", Array.Empty<string>(), Array.Empty<Type>(), Array.Empty<object>(), a => (object)Stub.Combo(a));
-        TagManager.Register("ColorRange", new[] { "tag", "min", "max", "fromHex", "toHex", "ease", "maxLength", "atMaxHex" },
+        if (Array.IndexOf(args, "--xscore-only") >= 0) { XScoreChecks.Run(); return; }
+        LegacyTagManager.Register("XAccuracy", new[] { "player" }, new[] { typeof(int) }, new object[] { 0 }, a => (object)Stub.XAccuracy(a));
+        LegacyTagManager.Register("XScoreRatio", new[] { "player" }, new[] { typeof(int) }, new object[] { 0 }, a => (object)Stub.XScoreRatio(a));
+        LegacyTagManager.Register("Combo", Array.Empty<string>(), Array.Empty<Type>(), Array.Empty<object>(), a => (object)Stub.Combo(a));
+        LegacyTagManager.Register("ColorRange", new[] { "tag", "min", "max", "fromHex", "toHex", "ease", "maxLength", "atMaxHex" },
             new[] { typeof(string), typeof(double), typeof(double), typeof(string), typeof(string), typeof(string), typeof(int), typeof(string) },
             new object[] { DBNull.Value, 0.0, 0.0, DBNull.Value, DBNull.Value, null, -1, null }, a => (object)Stub.ColorRange(a));
 
-        Check("9args-extra-dropped", Engine.Evaluate("<color=#{ColorRange(XAccuracy,0,100,FF0000,FF0000,,,,FF0000)}>{XAccuracy}%</color>"), "<color=#FF0000>100%</color>");
-        Check("8args-atMax", Engine.Evaluate("<color=#{ColorRange(XAccuracy,0,100,FF0000,FF0000,,,FF0000)}>{XAccuracy}%</color>"), "<color=#FF0000>100%</color>");
-        Check("quoted-args", Engine.Evaluate("<color=#{ColorRange(XAccuracy,0,100,@Q@FF0000@Q@@Q@FF0000@Q@)}>{XAccuracy}%</color>").Replace("@Q@", "\""), "<color=#FF0000>100%</color>");
-        Check("bare-missing-required", Engine.Evaluate("<color=#{ColorRange}>X</color>"), "<color=#{ColorRange}>X</color>");
-        Check("partial-required-raw", Engine.Evaluate("<color=#{ColorRange(FF0000)}>X</color>"), "<color=#{ColorRange(FF0000)}>X</color>");
-        TagManager.SetCustomTags(new Dictionary<string, string> { { "MyGold", "{XScoreRatio}G" } });
-        Check("custom-tag", Engine.Evaluate("{MyGold}"), "100G");
-        TagManager.CurrentPlayer = 1;
-        TagManager.Register("P2", new[] { "player" }, new[] { typeof(int) }, new object[] { 0 }, a => (object)TagManager.CurrentPlayer);
-        Check("custom-tag-keeps-context", Engine.Evaluate("{P2}"), "1");
-        TagManager.CurrentPlayer = 0;
-        TagManager.SetCustomTags(new Dictionary<string, string> { { "A", "{B}" }, { "B", "{A}" } });
-        Check("cycle-guard-terminates", Engine.Evaluate("{A}"), "{A}");
+        Check("9args-extra-dropped", LegacyEngine.Evaluate("<color=#{ColorRange(XAccuracy,0,100,FF0000,FF0000,,,,FF0000)}>{XAccuracy}%</color>"), "<color=#FF0000>100%</color>");
+        Check("8args-atMax", LegacyEngine.Evaluate("<color=#{ColorRange(XAccuracy,0,100,FF0000,FF0000,,,FF0000)}>{XAccuracy}%</color>"), "<color=#FF0000>100%</color>");
+        Check("quoted-args", LegacyEngine.Evaluate("<color=#{ColorRange(XAccuracy,0,100,@Q@FF0000@Q@@Q@FF0000@Q@)}>{XAccuracy}%</color>").Replace("@Q@", "\""), "<color=#FF0000>100%</color>");
+        Check("bare-missing-required", LegacyEngine.Evaluate("<color=#{ColorRange}>X</color>"), "<color=#{ColorRange}>X</color>");
+        Check("partial-required-raw", LegacyEngine.Evaluate("<color=#{ColorRange(FF0000)}>X</color>"), "<color=#{ColorRange(FF0000)}>X</color>");
+        LegacyTagManager.SetCustomTags(new Dictionary<string, string> { { "MyGold", "{XScoreRatio}G" } });
+        Check("custom-tag", LegacyEngine.Evaluate("{MyGold}"), "100G");
+        LegacyTagManager.CurrentPlayer = 1;
+        LegacyTagManager.Register("P2", new[] { "player" }, new[] { typeof(int) }, new object[] { 0 }, a => (object)LegacyTagManager.CurrentPlayer);
+        Check("custom-tag-keeps-context", LegacyEngine.Evaluate("{P2}"), "1");
+        LegacyTagManager.CurrentPlayer = 0;
+        LegacyTagManager.SetCustomTags(new Dictionary<string, string> { { "A", "{B}" }, { "B", "{A}" } });
+        Check("cycle-guard-terminates", LegacyEngine.Evaluate("{A}"), "{A}");
 
+        ProductionTemplateChecks.Run();
+        ScriptRuntimeBudgetChecks.Run();
+        RuntimeDataChecks.Run();
+        RegressionChecks.Run();
+        NativeXAccuracyChecks.Run();
+        XScoreChecks.Run();
         Console.WriteLine("=== PASS " + pass + " / FAIL " + fail);
         Environment.Exit(fail == 0 ? 0 : 1);
     }

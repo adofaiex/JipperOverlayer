@@ -899,7 +899,12 @@ public class Overlay
         int playerCount = coop ? VersionSafe.GetPlayerCount() : 1;
         int judgeCount = coop ? Math.Min(Math.Max(1, playerCount), 4) : 1;
         if (_mainContainer) _mainContainer.SetActive(s.AnyStackedTextVisible);
-        if (_bpmObject) { _bpmObject.SetActive(s.ShowBPM); if (s.ShowBPM && GameObject.activeSelf) UpdateBPM(); }
+        if (_bpmObject)
+        {
+            _bpmObject.SetActive(s.ShowBPM);
+            ExtendedOverlay?.MarkBpmNeedsRender();
+            if (s.ShowBPM && GameObject.activeSelf) UpdateBPM();
+        }
         for (int i = 0; i < 4; i++)
             if (_judgementObjects[i]) _judgementObjects[i].SetActive(s.ShowJudgement && i < judgeCount);
         if (s.ShowJudgement) { SetupLocationJudgement(); if (GameObject.activeSelf) UpdateJudgement(); }
@@ -963,8 +968,20 @@ public class Overlay
         return sb.ToString();
     }
 
+    private readonly Animation.TextAnimationPlayer _textAnimations = new();
+
+    internal void TickTextAnimations() => _textAnimations.Tick();
+
+    internal void PreviewTextAnimation(int index)
+    {
+        if (!GameObject.activeSelf) return;
+        RefreshCustomTexts();
+        if (index >= 0 && index < CustomTexts.Count && CustomTexts[index]) _textAnimations.PlayPreview(CustomTexts[index]);
+    }
+
     private void RebuildCustomTexts(List<CustomTextLine> lines)
     {
+        _textAnimations.Clear();
         for (int i = 0; i < CustomTexts.Count; i++)
             if (CustomTexts[i]) Object.Destroy(CustomTexts[i].gameObject);
         CustomTexts.Clear();
@@ -1054,10 +1071,11 @@ public class Overlay
             if (line != null)
             {
                 float wrap = line.WrapWidth;
-                text.textWrappingMode = wrap > 0f ? TextWrappingModes.Normal : TextWrappingModes.NoWrap;
-                text.lineSpacing = line.LineSpacing;
-                text.characterSpacing = line.CharSpacing;
-                text.paragraphSpacing = line.ParagraphSpacing;
+                var wrapMode = wrap > 0f ? TextWrappingModes.Normal : TextWrappingModes.NoWrap;
+                if (text.textWrappingMode != wrapMode) text.textWrappingMode = wrapMode;
+                if (!Mathf.Approximately(text.lineSpacing, line.LineSpacing)) text.lineSpacing = line.LineSpacing;
+                if (!Mathf.Approximately(text.characterSpacing, line.CharSpacing)) text.characterSpacing = line.CharSpacing;
+                if (!Mathf.Approximately(text.paragraphSpacing, line.ParagraphSpacing)) text.paragraphSpacing = line.ParagraphSpacing;
                 var lrt = text.rectTransform;
                 float wantW = wrap > 0f ? wrap : 456f;
                 if (!Mathf.Approximately(lrt.sizeDelta.x, wantW))
@@ -1079,12 +1097,16 @@ public class Overlay
                 && (!_outsidePlayActive || line.ShowOutsidePlay);
             if (!on)
             {
+                _textAnimations.Unbind(text);
+                TemplateEngine.ResetSurface(text);
                 text.enabled = false;
                 continue;
             }
             text.enabled = true;
-            text.text = TemplateEngine.Evaluate(line.Template) ?? "";
-            text.color = line != null && line.TextColor != null ? (Color)line.TextColor : Color.white;
+            string resolved = _textAnimations.BindTemplate(text, line.AnimationGraph, TemplateEngine.EvaluateFor(line.Template, text), line.Template);
+            if (text.text != resolved) text.text = resolved;
+            var wantColor = line != null && line.TextColor != null ? (Color)line.TextColor : Color.white;
+            if (text.color != wantColor) text.color = wantColor;
             // TMP 在写入含新字形（尤其 CJK fallback）的文本后会重建字体图集/材质，
             // 把 fontSharedMaterial 换回字体默认材质——表现为「重进游戏时这一行
             // 突然用上全局软阴影，进设置展开字体触发 ApplyFontToAll 才恢复」。
@@ -1094,6 +1116,9 @@ public class Overlay
                 ? line.Effect : Main.Settings?.GetEffectForSlot(Settings.FontSlot.Main);
             ShadowManager.EnsureMaterial(text, wantFx);
         }
+        // Resolve text first, then measure the main stack: initial and conditional multiline rows
+        // must move following rows without replaying SetupLocation's game-statistics side effects.
+        ExtendedOverlay?.LayoutCustomTexts();
         // BPM/判定/连击三组的行：组内文本高度会变（BPM 换行、连击数字弹跳），
         // 每次刷新顺手归位，保证它们始终贴在该组最后一行下面。
         LayoutGroupedCustomRows();
@@ -1144,12 +1169,15 @@ public class Overlay
             var text = CustomTexts[i];
             var line = lines[i];
             if (!text || line == null || !line.InStack) continue;
+            bool on = CustomTextLayout.IsVisible(line, _outsidePlayActive);
+            text.enabled = on;
+            if (!on) continue;
             int target = Mathf.Clamp(line.StackTarget, 0, 3);
             if (target == 0) continue;
             var rt = text.rectTransform;
             var want = GetStackGroupTransform(target);
             if (want != null && rt.parent != want) rt.SetParent(want, false);
-            float step = Mathf.Max(35f, text.preferredHeight + 4f);
+            float step = CustomTextLayout.Advance(line, text.preferredHeight);
             switch (target)
             {
                 case 1:
@@ -1198,48 +1226,39 @@ public class Overlay
     }
 
     /// <summary>模板是否含逐帧动画 tag（EasedValue/MovingMan）——宿主行需要每帧重绘才有连续动画。</summary>
-    private static bool IsAnimated(string template) => IsAnimated(template, 0);
+    private readonly object[] _attemptTemplateScopes = { new(), new() };
+    private readonly object[] _bpmTemplateScopes = { new(), new(), new(), new() };
 
-    /// <summary>同上层，但会把自定义组合 tag 展开检查（深度 3 防环）：
-    /// 自定义 tag 里包了动画时，宿主行同样要逐帧重绘，否则动画只有 10Hz。</summary>
-    private static bool IsAnimated(string template, int depth)
-    {
-        if (string.IsNullOrEmpty(template)) return false;
-        if (template.Contains("EasedValue(") || template.Contains("MovingMan(")) return true;
-        if (depth >= 3) return false;
-        var defs = Main.Settings?.CustomTags;
-        if (defs == null) return false;
-        for (int i = 0; i < defs.Count; i++)
-        {
-            var def = defs[i];
-            if (def == null || string.IsNullOrEmpty(def.Name)) continue;
-            // 自定义组合 tag 不带参数，模板里的形态只有 {Name} / {Name:format}。
-            if (template.IndexOf("{" + def.Name, StringComparison.Ordinal) < 0) continue;
-            if (IsAnimated(def.Template, depth + 1)) return true;
-        }
-        return false;
-    }
-
-    /// <summary>连击模板是否含动画 tag。</summary>
-    internal bool ComboTemplateAnimated => IsAnimated(Main.Settings?.Labels.ComboTemplate);
-
-    /// <summary>任一启用的自定义行含动画 tag。</summary>
     internal bool HasAnimatedCustomTexts()
     {
         var lines = Main.Settings?.CustomTexts;
         if (lines == null) return false;
-        for (int i = 0; i < lines.Count; i++)
-        {
-            var l = lines[i];
-            if (l != null && l.Enabled && IsAnimated(l.Template)) return true;
-        }
+        foreach (var line in lines)
+            if (line != null && line.Enabled && (!_outsidePlayActive || line.ShowOutsidePlay)
+                && TemplateEngine.NeedsLiveRefresh(line.Template, true)) return true;
         return false;
     }
 
-    /// <summary>逐帧刷新连击模板。字号弹跳动画由 StartComboBump 独立驱动，这里只更新文字内容，互不冲突。</summary>
-    internal void RefreshComboTemplate()
+    internal bool BpmNeedsTemplateRefresh(bool animationOnly = false)
     {
-        if (ComboText) TemplateEngine.TryApply(Main.Settings.Labels.ComboTemplate, ComboText);
+        var s = Main.Settings;
+        var l = s.Labels;
+        var v = s.BpmLineVisibility;
+        return (v != null && ((v.Length > 0 && v[0] && TemplateEngine.NeedsLiveRefresh(l.TbpmTemplate, animationOnly))
+            || (v.Length > 1 && v[1] && TemplateEngine.NeedsLiveRefresh(l.CbpmTemplate, animationOnly))
+            || (v.Length > 2 && v[2] && TemplateEngine.NeedsLiveRefresh(l.KpsTemplate, animationOnly))))
+            || (s.ShowTimingWindow && TemplateEngine.NeedsLiveRefresh(l.TimingWindowTemplate, animationOnly));
+    }
+
+    internal void RefreshDynamicTemplates(bool tick)
+    {
+        TemplateEngine.RefreshLiveRows(tick, _outsidePlayActive);
+        if (_outsidePlayActive) return;
+        var s = Main.Settings;
+        if (AttemptText && AttemptText.isActiveAndEnabled
+            && ((s.ShowAttempt && TemplateEngine.NeedsLiveRefresh(s.Labels.AttemptTemplate, !tick))
+                || (s.ShowFullAttempt && TemplateEngine.NeedsLiveRefresh(s.Labels.FullAttemptTemplate, !tick)))) UpdateAttempts();
+        if (BPMText && BPMText.isActiveAndEnabled && BpmNeedsTemplateRefresh(!tick)) ExtendedOverlay?.RefreshBpmTemplates();
     }
 
     // ===== 非游玩显示模式（自定义文本行在菜单/结算也可见）=====
@@ -1486,12 +1505,12 @@ public class Overlay
             if (line == 0 && showA)
             {
                 if (_attemptSb.Length > 0) _attemptSb.Append('\n');
-                _attemptSb.Append(TemplateEngine.Evaluate(labels.AttemptTemplate) ?? $"{labels.Attempt} {attemptCount}");
+                _attemptSb.Append(TemplateEngine.EvaluateFor(labels.AttemptTemplate, _attemptTemplateScopes[0]) ?? $"{labels.Attempt} {attemptCount}");
             }
             else if (line == 1 && showF)
             {
                 if (_attemptSb.Length > 0) _attemptSb.Append('\n');
-                _attemptSb.Append(TemplateEngine.Evaluate(labels.FullAttemptTemplate) ?? $"{labels.FullAttempt} {fullAttemptCount}");
+                _attemptSb.Append(TemplateEngine.EvaluateFor(labels.FullAttemptTemplate, _attemptTemplateScopes[1]) ?? $"{labels.FullAttempt} {fullAttemptCount}");
             }
         }
         AttemptText.SetText(_attemptSb);
@@ -1540,17 +1559,13 @@ public class Overlay
                 string suffix = $" <color=#{hex}>P{p + 1}</color>";
                 // coop 判定行按玩家逐个渲染同一模板：带玩家上下文，
                 // 模板里 {XPerfect} / {PColor} 这类未写序号的 tag 自动落到该玩家。
-                if (TemplateEngine.TryApply(Main.Settings.Labels.JudgementTemplate, JudgementTexts[p], p))
-                    JudgementTexts[p].color = JudgementDefaultColor;
-                else
+                if (!TemplateEngine.TryApply(Main.Settings.Labels.JudgementTemplate, JudgementTexts[p], p, JudgementDefaultColor))
                     JudgementTexts[p].text = BuildJudgementString(h, useXPerfect, prefix, suffix, p);
             }
         }
         else
         {
-            if (TemplateEngine.TryApply(Main.Settings.Labels.JudgementTemplate, JudgementTexts[0]))
-                JudgementTexts[0].color = JudgementDefaultColor;
-            else
+            if (!TemplateEngine.TryApply(Main.Settings.Labels.JudgementTemplate, JudgementTexts[0], 0, JudgementDefaultColor))
                 JudgementTexts[0].text = BuildJudgementString(Hit, useXPerfect);
         }
     }
@@ -1623,6 +1638,7 @@ public class Overlay
     {
         if (!GameObject.activeSelf) return;
         if (combo > MaxCombo) MaxCombo = combo;
+        if (!Main.Settings.ShowCombo) return;
         if (!TemplateEngine.TryApply(Main.Settings.Labels.ComboTemplate, ComboText))
         {
             _comboSb.Clear();
@@ -1732,7 +1748,7 @@ public class Overlay
         var s = Main.Settings;
         // 模板接管：整段判定时间窗由模板决定（{PerfectMs} / {GreatMs} / {GoodMs} / {XPerfectMs}），
         // 行首补一个换行让它接在 BPM 文本下方，行间换行由模板里的 {Newline} 控制。
-        string twTpl = TemplateEngine.Evaluate(s.Labels.TimingWindowTemplate);
+        string twTpl = TemplateEngine.EvaluateFor(s.Labels.TimingWindowTemplate, _bpmTemplateScopes[3]);
         if (twTpl != null) return "\n" + twTpl;
         _twSb.Clear();
         var twSep = s.Labels.TimingWindowSeparator;
@@ -1754,7 +1770,7 @@ public class Overlay
         ExtendedOverlay?.ResetBpmState();
     }
 
-    public static string BuildBpmText(int[] order, string hex, Settings s, double tileBpm, double curBpm, double kps, string kpsPrefix = "", string kpsSuffix = "")
+    public static string BuildBpmText(int[] order, string hex, Settings s, double tileBpm, double curBpm, double kps, string kpsPrefix = "", string kpsSuffix = "", object[] templateScopes = null)
     {
         _bpmSb.Clear();
         var labels = s.Labels;
@@ -1769,19 +1785,19 @@ public class Overlay
             {
                 case 0: // Tile BPM
                 {
-                    string tpl = TemplateEngine.Evaluate(labels.TbpmTemplate);
+                    string tpl = TemplateEngine.EvaluateFor(labels.TbpmTemplate, templateScopes?[0]);
                     _bpmSb.Append(tpl ?? $"<color=white>{labels.TBPM}{labels.TBPMSeparator}<color=#{hex}>{Math.Round(tileBpm, 2)}</color></color>");
                     break;
                 }
                 case 1: // Current BPM
                 {
-                    string tpl = TemplateEngine.Evaluate(labels.CbpmTemplate);
+                    string tpl = TemplateEngine.EvaluateFor(labels.CbpmTemplate, templateScopes?[1]);
                     _bpmSb.Append(tpl ?? $"<color=white>{labels.CBPM}{labels.CBPMSeparator}</color>{Math.Round(curBpm, 2)}");
                     break;
                 }
                 case 2: // KPS
                 {
-                    string tpl = TemplateEngine.Evaluate(labels.KpsTemplate);
+                    string tpl = TemplateEngine.EvaluateFor(labels.KpsTemplate, templateScopes?[2]);
                     _bpmSb.Append(tpl ?? $"<color=white>{labels.KPS}{labels.KPSSeparator}</color>{kpsPrefix}{Math.Round(kps, 2)}{kpsSuffix}");
                     break;
                 }
@@ -1789,6 +1805,8 @@ public class Overlay
         }
         return _bpmSb.ToString();
     }
+
+    internal object[] BpmTemplateScopes => _bpmTemplateScopes;
 
     internal void RefreshTimeLabels()
     {
@@ -1922,6 +1940,9 @@ public class Overlay
         }
         _shownByEnable = false;
         // 会话尝试计数（{SessionAttempts}）：每次真实开局（含死亡重试）计一次。
+        _textAnimations.Clear();
+        TemplateEngine.ResetRuntime(clearBindings: false);
+        Tags.GameTags.ResetAnimationStates();
         Tags.GameTags.SessionAttemptCount++;
         ExtendedOverlay?.OnShow(floor);
         // 进关必须按设置恢复进度条：此前只有「非游玩恢复块」里才 SetActive，
@@ -2012,7 +2033,7 @@ public class Overlay
         }
         if (s.ShowJudgement) { SetupLocationJudgement(); UpdateJudgement(); }
         if (s.ShowCombo) UpdateCombo(0, false);
-        if (s.ShowBPM) UpdateBPM();
+        UpdateBPM(); // Seed tag values even when the built-in BPM block is hidden.
         if (!suppressNativeUI && s.PatchBetaWatermark) AdjustBetaWatermark(s.Size);
         if (!suppressNativeUI && s.PatchLevelName) ApplyLevelNamePatch();
         if (s.ShowTimingScale) UpdateTimingScale();
@@ -2049,6 +2070,10 @@ public class Overlay
 
     public void Hide()
     {
+        // Hide can be called by scene teardown or mod disable while outside-play mode is
+        // active. Do not leave the global tag gate disabled after the overlay is gone.
+        TagManager.IgnoreGating = false;
+        _textAnimations.Clear();
         ExtendedOverlay?.OnHide();
         // 即使设置刚被关闭也要还原：Harmony 补丁/场景卸载可能先于下一次 GUI 刷新发生。
         ResetBetaWatermark();
@@ -2101,6 +2126,8 @@ public class Overlay
         catch (Exception e) { Loader.Warning($"Overlay destroy cleanup failed: {e.Message}"); }
         finally
         {
+            TemplateEngine.ResetRuntime(clearBindings: true);
+            Tags.GameTags.ResetAnimationStates();
             if (GameObject != null) Object.Destroy(GameObject);
             GC.SuppressFinalize(this);
         }

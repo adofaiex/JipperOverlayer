@@ -11,9 +11,10 @@ internal static class V141Patches
 {
     public static void RegisterAll()
     {
-        PatchManager.RegisterPatches(() => Main.Settings.ShowBPM, typeof(ScrPlayerHitBpmPatch));
+        // Data producers stay active even when their built-in text is hidden: templates read them too.
+        PatchManager.RegisterPatches(() => true, typeof(ScrPlayerHitBpmPatch));
         // 宽松连击（EL/Perfect± 计入连击）不再是 扩展叠加层专属，作为独立开关存在
-        PatchManager.RegisterPatches(() => Main.Settings.ShowCombo && !Main.Settings.AllowELCombo, typeof(ScrMarginAddHitComboPatch));
+        PatchManager.RegisterPatches(() => !Main.Settings.AllowELCombo, typeof(ScrMarginAddHitComboPatch));
         PatchManager.RegisterPatches(() => Main.Settings.ShowJudgement,
             typeof(ScrMarginAddHitJudgementPatch),
             typeof(ScrMarginResetPatch));
@@ -22,9 +23,12 @@ internal static class V141Patches
               Main.Settings.ShowMusicTime || Main.Settings.ShowMapTime ||
               Main.Settings.ShowCheckpoint || Main.Settings.ShowBest || Main.Settings.ShowProgressBar,
             typeof(ScrMarginCalcAccPatch));
-        PatchManager.RegisterPatches(() => Main.Settings.ShowCombo && Main.Settings.AllowELCombo,
+        PatchManager.RegisterPatches(() => Main.Settings.AllowELCombo,
             typeof(ScrMarginAddHitJComboPatch));
         PatchManager.RegisterPatches(() => true, typeof(MistakesManagerSetPlayerCountPatch));
+        PatchManager.RegisterPatches(() => JipperOverlayer.Overlayer.Util.HitMarginCompat.HasNativeXPerfect,
+            typeof(XScoreSwitchChosenPatch), typeof(XScoreAddHitPatch), typeof(XScoreMoveToNextFloorPatch),
+            typeof(XScoreResetPatch), typeof(XScoreRevertPatch), typeof(XScoreDeathPatch));
     }
 }
 

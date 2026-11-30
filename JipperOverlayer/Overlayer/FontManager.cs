@@ -5,6 +5,7 @@ using System.Reflection;
 using JipperOverlayer.Overlayer.Localization;
 using TMPro;
 using UnityEngine;
+using UnityEngine.TextCore;
 
 namespace JipperOverlayer.Overlayer;
 
@@ -27,6 +28,8 @@ public static class FontManager
     public static string[] FontNames;
     /// <summary>按参考字体视觉尺寸缩放过的 CJK 回退克隆（模组自有，不碰游戏共享资产）。</summary>
     static TMP_FontAsset _cjkScaled;
+    static CjkGlyphCalibration _cjkCalibration;
+    static bool _cjkCalibrationWarning;
 
     public static void ScanFonts()
     {
@@ -85,44 +88,17 @@ public static class FontManager
         try { cjk = RDConstants.data.chineseFontTMPro; } catch { }
         if (cjk != null)
         {
-            // issue #7：默认字体缺 CJK 字形时回退到游戏的 CJK 资产，但该资产相对
-            // 点号的视觉尺寸（capHeight/pointSize 比例）偏小，回退出来的中文明显小一圈。
-            // 按 MatchFontSizes 同一套 cap-height 口径缩放一份模组自有克隆作回退——
-            // 不能直接改共享资产的 faceInfo，那会影响游戏自身的中文 UI 渲染。
             TMP_FontAsset fallback = cjk;
-            if (VersionSafe.IsV141OrLater)
+            if (VersionSafe.IsV141OrLater && AssetLoader.FontAsset != null && AssetLoader.FontAsset != cjk)
             {
                 try
                 {
-                    var reference = AssetLoader.FontAsset;
-                    float refRatio = reference != null ? GetCapHeightRatio(reference) : 0f;
-                    float refScale;
-                    try { refScale = reference.faceInfo.scale; } catch { refScale = 1f; }
-                    if (refScale <= 0) refScale = 1f;
-                    float cjkCap = GetCapHeightRatio(cjk);
-                    if (reference != null && refRatio > 0 && cjkCap > 0)
-                    {
-                        // cap 齐平只保证回退 CJK 与拉丁大写字同高——对表意字来说仍然
-                        // 偏小（方块字的视觉基准应高于拉丁 cap，参照游戏原生 UI 的
-                        // 中西配比）。1.3x 是「中文与数字混排自然大小」的经验补偿。
-                        const float CjkVisualBoost = 1.3f;
-                        float target = Mathf.Clamp(refRatio * refScale / cjkCap * CjkVisualBoost, 0.5f, 3f);
-                        _cjkScaled ??= UnityEngine.Object.Instantiate(cjk);
-                        if (_cjkScaled != null)
-                        {
-                            _cjkScaled.name = "JipperCJKFallback";
-                            var fi = _cjkScaled.faceInfo;
-                            if (Math.Abs(fi.scale - target) >= 0.001f)
-                            {
-                                fi.scale = target;
-                                _cjkScaled.faceInfo = fi;
-                                Loader.Log($"FontManager: CJK fallback scaled x{target:F3} (cap {cjkCap:F4} -> ref {refRatio:F4})");
-                            }
-                            fallback = _cjkScaled;
-                        }
-                    }
+                    // Instantiate copies the serialized glyph data, but textures/material are Unity
+                    // object references. Give the dynamic fallback its own atlas before adding glyphs.
+                    _cjkScaled ??= CreateOwnedCjkFallback(cjk);
+                    fallback = _cjkScaled;
                 }
-                catch (Exception e) { Loader.Warning($"FontManager: CJK fallback scaling skipped: {e.Message}"); }
+                catch (Exception e) { Loader.Warning($"FontManager: CJK fallback clone unavailable: {e.Message}"); }
             }
             foreach (var entry in FontList)
             {
@@ -141,57 +117,101 @@ public static class FontManager
 
         Loader.Log($"FontManager: {FontList.Count} fonts");
         BakeOverlayGlyphs();
-        CalibrateCjkFallbackScale();
+        CalibrateCjkFallback();
         MatchFontSizes();
     }
 
 
-    /// <summary>烘焙后校准：CJK 字体的 capLine 量的是它拉丁字形的大写高，表意字
-    /// （方块字）的实际墨高不等于 capLine（实测 ink 0.5663 vs cap 0.5222，参考字体
-    /// 0.7000），按 cap 推算的缩放永远偏小。且本游戏 TMP 的回退渲染路径不读
-    /// faceInfo.scale——1.34/1.74/1.42 三档 scale 实测渲染完全不变——所以不靠
-    /// scale：这里直接量一个已烘焙表意字的真实墨高，把克隆里全部已烘焙字形的
-    /// metrics（宽/高/边距/步进）与 faceInfo 行高按倍率放大（scale 归 1 兜底）。
-    /// 字形四边形尺寸由 metrics 决定，是渲染最底层，任何 TMP 版本都绕不开。
-    /// 局限：运行期动态新增的字形（启动烘焙集之外）不放大，重扫描/重启即校准。</summary>
-    static void CalibrateCjkFallbackScale()
+    static TMP_FontAsset CreateOwnedCjkFallback(TMP_FontAsset source)
     {
-        if (!VersionSafe.IsV141OrLater || _cjkScaled == null) return;
+        var clone = UnityEngine.Object.Instantiate(source);
+        Texture2D[] pages = null;
+        Material material = null;
         try
         {
-            var reference = AssetLoader.FontAsset;
-            float refRatio = reference != null ? GetCapHeightRatio(reference) : 0f;
-            if (refRatio <= 0) return;
-            TMP_Character ch = null;
-            foreach (var c in new[] { '最', '中', '国', '文', '大' })
-                if (_cjkScaled.characterLookupTable.TryGetValue(c, out var tc) && tc?.glyph != null) { ch = tc; break; }
-            if (ch == null) { Loader.Warning("FontManager: CJK fallback calibration skipped: no baked ideograph"); return; }
-            float pt = _cjkScaled.faceInfo.pointSize;
-            float ink = ch.glyph.metrics.horizontalBearingY; // baseline → 字形顶部
-            if (pt <= 0 || ink <= 0) return;
-            float inkRatio = ink / pt;                       // 表意字墨高比例（字体固有，与 scale 无关）
-            // 目标：表意字墨高 = 参考 cap 高 × 1.15（中文略高于拉丁 cap 的自然配比）。
-            float m = Mathf.Clamp(refRatio * 1.15f / inkRatio, 0.5f, 3f);
-            var fi = _cjkScaled.faceInfo;
-            fi.scale = 1f; // 单一机制兜底：哪条路径读 scale 都不会二次叠加
-            fi.lineHeight *= m;
-            fi.ascentLine *= m;
-            fi.descentLine *= m;
-            fi.capLine *= m;
-            _cjkScaled.faceInfo = fi;
-            int n = 0;
-            foreach (var kv in _cjkScaled.characterLookupTable)
+            clone.name = "JipperCJKFallback";
+            var sourcePages = source.atlasTextures;
+            pages = new Texture2D[sourcePages.Length];
+            for (int i = 0; i < pages.Length; i++)
+                if (sourcePages[i] != null) pages[i] = UnityEngine.Object.Instantiate(sourcePages[i]);
+            clone.atlasTextures = pages;
+            if (source.material != null)
             {
-                var g = kv.Value?.glyph;
-                if (g == null) continue;
-                var mt = g.metrics;
-                g.metrics = new UnityEngine.TextCore.GlyphMetrics(mt.width * m, mt.height * m,
-                    mt.horizontalBearingX * m, mt.horizontalBearingY * m, mt.horizontalAdvance * m);
-                n++;
+                material = new Material(source.material);
+                if (pages.Length > 0) material.mainTexture = pages[0];
+                clone.material = material;
             }
-            Loader.Log($"FontManager: CJK fallback calibrated x{m:F3} (ideograph ink {inkRatio:F4}, {n} glyphs resized)");
+            clone.ReadFontAssetDefinition();
+            return clone;
         }
-        catch (Exception e) { Loader.Warning($"FontManager: CJK fallback calibration skipped: {e.Message}"); }
+        catch
+        {
+            if (material != null) UnityEngine.Object.Destroy(material);
+            if (pages != null)
+                foreach (var page in pages) if (page != null) UnityEngine.Object.Destroy(page);
+            UnityEngine.Object.Destroy(clone);
+            throw;
+        }
+    }
+
+    /// <summary>Use the same ink-height factor for startup and runtime glyphs. The face metrics
+    /// are scaled once; rescans can only apply the existing factor to newly baked glyph objects.</summary>
+    static void CalibrateCjkFallback()
+    {
+        if (_cjkScaled == null) return;
+        try
+        {
+            if (_cjkCalibration == null)
+            {
+                var reference = AssetLoader.FontAsset;
+                float refRatio = reference != null ? GetCapHeightRatio(reference) : 0f;
+                var fi = _cjkScaled.faceInfo;
+                if (refRatio <= 0 || fi.pointSize <= 0) return;
+                float ink = 0;
+                foreach (var c in new[] { '最', '中', '国', '文', '大' })
+                {
+                    if (!_cjkScaled.characterLookupTable.TryGetValue(c, out var ch) || ch?.glyph == null) continue;
+                    ink = ch.glyph.metrics.horizontalBearingY;
+                    if (ink > 0) break;
+                }
+                if (ink <= 0) { Loader.Warning("FontManager: CJK fallback calibration skipped: no baked ideograph"); return; }
+                float factor = Mathf.Clamp(refRatio * 1.15f / (ink / fi.pointSize), 0.5f, 3f);
+                fi.scale = 1f;
+                fi.lineHeight *= factor;
+                fi.ascentLine *= factor;
+                fi.descentLine *= factor;
+                fi.capLine *= factor;
+                _cjkScaled.faceInfo = fi;
+                _cjkCalibration = new CjkGlyphCalibration(factor);
+                Loader.Log($"FontManager: CJK fallback calibrated x{factor:F3}");
+            }
+            CalibrateAddedCjkGlyphs(_cjkScaled);
+        }
+        catch (Exception e) { WarnCjkCalibration(e); }
+    }
+
+    internal static void CalibrateAddedCjkGlyph(TMP_FontAsset font, TMP_Character character)
+    {
+        if (_cjkCalibration == null || !ReferenceEquals(font, _cjkScaled)) return;
+        try { _cjkCalibration.Apply(character?.glyph); }
+        catch (Exception e) { WarnCjkCalibration(e); }
+    }
+
+    internal static void CalibrateAddedCjkGlyphs(TMP_FontAsset font)
+    {
+        if (_cjkCalibration == null || !ReferenceEquals(font, _cjkScaled)) return;
+        try
+        {
+            foreach (Glyph glyph in font.glyphTable) _cjkCalibration.Apply(glyph);
+        }
+        catch (Exception e) { WarnCjkCalibration(e); }
+    }
+
+    static void WarnCjkCalibration(Exception e)
+    {
+        if (_cjkCalibrationWarning) return;
+        _cjkCalibrationWarning = true;
+        Loader.Warning($"FontManager: CJK fallback calibration failed: {e.Message}");
     }
 
     static void AddAdofaiFontEntry()
@@ -328,7 +348,7 @@ public static class FontManager
                     if (entry.Owned) // 借用的游戏共享字体不烘焙：往它图集里塞字形会影响游戏自身 UI
                         baked += BakeFont(entry.font, chars, method);
             // CJK 字形烘到缩放克隆上（仅模组自己用），不再往游戏共享 CJK 图集里加页
-            try { baked += BakeFont(_cjkScaled != null ? _cjkScaled : RDConstants.data.chineseFontTMPro, chars, method); } catch { }
+            if (_cjkScaled != null) baked += BakeFont(_cjkScaled, chars, method);
             Loader.Log($"FontManager: pre-baked {chars.Length} chars into {baked} font(s)");
         }
         catch (Exception e) { Loader.Warning($"FontManager: glyph baking failed: {e.Message}"); }

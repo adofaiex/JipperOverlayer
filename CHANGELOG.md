@@ -4,6 +4,11 @@
 
 ### Features
 
+- **Visual text animation graphs**: build and preview Trigger, Delay, Tween and Output graphs per custom text row. Named spans animate their TextMeshPro mesh without changing line layout.
+- **Advanced local JS game patches**: separately opt into type-checked Harmony Prefix/Postfix scripts that can change primitive arguments and results or skip the original. Once successfully applied, the approved snapshot and switch are saved separately from editor drafts. Startup restores that snapshot; turning the feature off persists immediately.
+- **Conditional templates and triggered animation**: `If` lazily renders the selected branch and `Pulse` plays once when its condition turns true. Dynamic built-in and custom rows refresh independently, including per-player judgement rows and composite BPM/attempt text.
+- **Opt-in JavaScript tags**: the custom tag panel accepts bounded JavaScript expressions that can read built-in tags and return text, numbers, or booleans; JavaScript is disabled by default.
+
 - **Editable progress gradients in imported templates**: Import Built-in writes the full progress palette into the template (e.g. `{ProgressDetailed(-1,true,0=FFFFFF|50=FFAA66|100=DFC1FF)}`). Edit Hex stops without losing detailed tile counts, checkpoint splits or per-player co-op segments. Existing templates without the palette argument continue to use the display settings.
 
 - **Per-line wrapping, spacing, height and rotation**: each custom line now carries its own wrap width (0 = no wrapping, so a long level name stays on one line instead of being sliced at the previously hardcoded 456 units), TMP line spacing, character spacing, paragraph spacing, an auto-height mode (the rect now follows the text's preferred height instead of a fixed 30 px box, which is what made multi-line rows sit off their anchor) with an optional fixed height, and a Z rotation. All of them apply live, without rebuilding the text object, and stacked rows in the main column and in the BPM / judge / combo groups now advance by the row's own height rather than a fixed 35 px, so a wrapped or large-font row no longer runs into the next one
@@ -32,6 +37,34 @@
 - **Strongly typed game-member reads**: `GameRefs` no longer boxes through `object` or pays a full reflected `GetValue`/`Invoke` on every access - the members are bound as strongly typed delegates (`FieldRefAccess` for fields, `CreateDelegate` for properties), which matters most for `paused` (read every frame) and `currentSeqID` (read on every hit). The declared member type is verified at bind time and a mismatch falls back to the reflected getter, so a wrong assumption degrades loudly in the log instead of silently returning `default` and leaving the overlay with frozen values
 
 ### Bug Fixes
+
+- **JS tag native expansion guards**: joins, padding, string/raw concatenation, replacements and JSON now use bounded buffers or reserve space before native expansion. Deferred string coercion and JSON property snapshots reserve before materialization, and implicit `match`/`search`/`matchAll` patterns validate before construction. Regex work is restricted to the documented bounded subset; single-letter named captures remain supported. Added source-linked allocation/ordering/compatibility regressions and a built-main-DLL allocation check in CI. Unity/Mono game acceptance remains separate from .NET-host results.
+
+- **Checkpoint-resume XAccuracy**: rebuild the displayed native XAccuracy from the restored hit-margin counts and the game's own weight table, so a Continue save cannot display Infinity or converge over later hits because a derived hit counter was not restored. The game's checkpoint penalty is retained outside the editor.
+
+- **BPM rows recover inside cached pseudo-BPM intervals**: keep a numeric snapshot even while the block is hidden and repaint it when visibility/settings change. Ordinary live templates use the existing periodic refresh instead of rebuilding the composite text on every unchanged hit; animation and hit-triggered effects keep their cadence.
+- **Grouped custom rows follow the same layout rules as the main stack**: disabled, empty and outside-play-hidden rows no longer reserve group space, and fixed-height rows use their configured height for spacing.
+- **FPS templates respect the FPS refresh interval**: the generic 10 Hz template tick no longer repaints an ordinary built-in FPS row ahead of its configured timer. Animated templates retain per-frame updates; custom FPS rows keep their independent cadence and optional sampling window.
+- **Tags keep collecting data with built-in rows hidden**: combo producers remain registered in both API paths, timing samples no longer depend on either timing display, and FPS tags read the independent frame sampler. BPM caches are published before template evaluation and stay current while the BPM block is hidden.
+- **Ordinary tags refresh in event-driven rows**: built-in values such as FPS and song time now participate in the periodic template refresh, including through custom-tag wrappers. Only animation dependencies request per-frame updates.
+- **Dynamic judgement templates keep their base colour**: periodic refresh preserves the row's purple base colour and player context instead of switching it to white.
+- **Multiline main-stack custom rows reflow after evaluation**: initial and conditional height changes move following rows without replaying game-statistics updates. Fixed-height rows use their configured height, and outside-play rows keep their separate origin.
+- **Effect-tool top colours use the correct argument slot**: selecting both easing and an at-max colour no longer generates a ninth, ignored ColorRange argument.
+- **MaxPossibleCombo extends the current streak**: a previously broken peak is no longer added to the remaining tile count. Remaining midspins do not grow the projection, and automatic floors follow the auto-combo setting; the optional newer automatic-floor flag is read compatibly.
+
+- **Mixed Chinese glyph sizes in dynamic overlay text**: characters added to the mod’s CJK fallback at runtime now receive the same ink-height calibration as the startup glyphs. Rescans and aliases do not scale a glyph twice; the game’s own fallback is left unchanged.
+
+- **Nested animated template effects refreshed too slowly**: live-refresh dependency scanning now follows the tag expression passed into `ColorRange`, so `ColorRange(EasedValue(...), ...)` keeps its per-frame animation cadence.
+
+- **Duplicate text-animation output application**: a Tween can no longer feed multiple Output nodes in one trigger track, preventing the same mesh transform from being applied twice.
+
+- **Per-player effect state**: `EasedValue` and `MovingMan` keep separate animation state per player, and the state is cleared when a new run starts. `MovingMan` now rests at its configured default on first display and starts its pulse only after a real value change.
+- **Hidden custom rows reset template nodes**: hiding a custom row now clears its `Pulse`/conditional surface state as well as its text-animation binding, so re-showing it does not inherit a stale trigger observation.
+- **Non-finite template values are rejected**: `NaN`/`Infinity` arguments and effect source values no longer reach TMP layout or colour code; invalid arguments fail closed before rendering.
+- **Malformed custom-line JSON is normalized**: non-finite offsets, widths, spacing, heights and rotations fall back to safe defaults, and null custom-text/custom-tag lists are restored to empty lists.
+- **Imported timing-window templates respect XPerfect availability**: the XPerfect row is rendered only when `{XPerfectMs}` is positive, so r148 without the external integration no longer imports a `±0ms` row.
+- **Animation graph layout recovery is bounded**: an occupied canvas at the coordinate cap no longer turns the node-placement recovery into an infinite loop.
+- **Colour and lifecycle refresh**: BPM and Timing/HitOffset colour changes invalidate the relevant cached values, disabled/transitioning overlays reset tag gating and hide-title writes, and custom row style updates no longer rebuild TMP unconditionally.
 
 - **Custom progress could stall with built-in rows hidden**: floor changes keep the progress cache current even when no built-in row uses it. Imported progress, accuracy, X-accuracy and XScore templates now use the live separator for both the first segment and subsequent co-op segments.
 

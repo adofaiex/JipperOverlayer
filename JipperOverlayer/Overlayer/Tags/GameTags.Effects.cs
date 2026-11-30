@@ -118,12 +118,13 @@ internal static partial class GameTags
         try
         {
             if (!TagManager.TryInvoke(src.Name, src.Args, out var result) || result == null) return false;
-            if (result is double d) { value = d; return true; }
-            if (result is float f) { value = f; return true; }
+            if (result is double d) { value = d; return !double.IsNaN(value) && !double.IsInfinity(value); }
+            if (result is float f) { value = f; return !float.IsNaN(f) && !float.IsInfinity(f); }
             if (result is int i) { value = i; return true; }
             if (result is long l) { value = l; return true; }
             if (result is bool b) { value = b ? 1 : 0; return true; }
-            return double.TryParse(result.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+            return double.TryParse(result.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+                && !double.IsNaN(value) && !double.IsInfinity(value);
         }
         catch { return false; }
     }
@@ -165,6 +166,8 @@ internal static partial class GameTags
 
     private static readonly Dictionary<string, AnimState> AnimStates = new(StringComparer.Ordinal);
 
+    internal static void ResetAnimationStates() => AnimStates.Clear();
+
     /// <summary>只负责取/建状态；目标的推进由各特效 tag 自己做——
     /// EasedValue 需要先算出当前插值位置再切换目标（Previous = 当前位置），
     /// 提前写 Target 会破坏「从动画中途续走」的语义。</summary>
@@ -172,11 +175,23 @@ internal static partial class GameTags
     {
         if (!AnimStates.TryGetValue(key, out var state))
         {
-            double now = Time.realtimeSinceStartup * 1000d;
-            AnimStates[key] = state = new AnimState { Previous = value, Target = value, StartedAt = now };
+            // Player and row contexts share this static cache; keep an unbounded
+            // edited expression from retaining state for the whole process.
+            if (AnimStates.Count >= 512) AnimStates.Clear();
+            // A new MovingMan state is at rest, not at the start of an animation.
+            // EasedValue's initial interpolation resolves to Target either way.
+            AnimStates[key] = state = new AnimState
+            {
+                Previous = value,
+                Target = value,
+                StartedAt = double.NegativeInfinity,
+            };
         }
         return state;
     }
+
+    private static string AnimationKey(string prefix, string expression)
+        => prefix + TagManager.CurrentPlayer.ToString(CultureInfo.InvariantCulture) + ":" + expression;
 
     private static double Interpolate(AnimState state, double speed, Ease ease)
     {
@@ -210,7 +225,7 @@ internal static partial class GameTags
     internal static double EasedValue(string tag, int digits = -1, double speed = 500, string ease = null)
     {
         if (!TryReadTagNumber(tag, out double value)) return 0;
-        var state = GetAnimState("e:" + tag, value);
+        var state = GetAnimState(AnimationKey("e:", tag), value);
         double current = Interpolate(state, speed, ParseEase(ease, Ease.OutExpo));
         // 目标变化：把「此刻的插值位置」记为起点再切换目标——连续跳变时从动画中途续走。
         if (value != state.Target)
@@ -229,7 +244,7 @@ internal static partial class GameTags
         double speed = 250, bool invert = false, string ease = null)
     {
         if (!TryReadTagNumber(tag, out double value)) return defaultSize;
-        var state = GetAnimState("m:" + tag, value);
+        var state = GetAnimState(AnimationKey("m:", tag), value);
         double now = Time.realtimeSinceStartup * 1000d;
         if (value != state.Target) { state.Target = value; state.StartedAt = now; }
         if (speed <= 0 || now - state.StartedAt >= speed) return defaultSize;

@@ -22,7 +22,7 @@ internal static class PatchLogic
     public static void ComboPostfix(HitMargin hit)
     {
         var overlay = GameLifecycleHelper.GetOverlay();
-        if (overlay == null || !Main.Settings.ShowCombo) return;
+        if (overlay == null) return;
         // 不能直接写 HitMargin.Perfect：r150 已无该枚举值，且 PerfectMinus(3) 会与旧值静默撞号
         int h = (int)hit;
         bool isAuto = h == HitMarginCompat.Auto;

@@ -49,6 +49,7 @@ internal static class TagArgParser
             char c = inner[i];
             if (quote != '\0')
             {
+                if (c == '\\' && i + 1 < inner.Length && (inner[i + 1] == quote || inner[i + 1] == '\\')) { i++; continue; }
                 if (c == quote)
                 {
                     quote = '\0';

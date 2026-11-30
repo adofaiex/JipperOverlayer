@@ -52,7 +52,9 @@ internal static class BuiltinTemplateGenerator
         // XPerfect 时三分量 tag 均为 0，仍可正常显示。
         L.JudgementTemplate = "{FailOverload} <color=red>{TooEarly} <color=#FF6F4E>{VeryEarly} <color=#A0FF4E>{EarlyPerfect} <color=#60FF4E>{PerfectMinus}</color> <color=#FFFFFF>{XPerfect}</color> <color=#60FF4E>{PerfectPlus}</color> {LatePerfect}</color> {VeryLate}</color> {TooLate}</color> {FailMiss}";
         L.ComboTemplate = Wrap(comboGrad, "{Combo}");
-        L.TimingWindowTemplate = XPerfectWindow(L) + WindowLine("#60FF4E", L.PerfectLabel, "{PerfectMs}") + WindowLine("#A0FF4E", L.GreatLabel, "{GreatMs}") + WindowLine("#FF6F4E", L.GoodLabel, "{GoodMs}");
+        L.TimingWindowTemplate = XPerfectWindow(L) + WindowLine("#60FF4E", L.PerfectLabel, "{PerfectMs}")
+            + "{Newline}" + WindowLine("#A0FF4E", L.GreatLabel, "{GreatMs}")
+            + "{Newline}" + WindowLine("#FF6F4E", L.GoodLabel, "{GoodMs}");
         // 静态颜色（非 ColorRange 表达式）不能走 Wrap——Wrap 会把参数包进 {…} 当 tag 求值，
         // 纯 hex 会被当成未知 tag 原样留在行内（日志里「未知 tag {FFFFFF}」即此问题）。
         L.FpsTemplate = Head(L.FPS, L.FPSSeparator) + "<color=#" + Hex(C.JFps) + ">{Fps:0.00}</color>";
@@ -69,12 +71,20 @@ internal static class BuiltinTemplateGenerator
     // 所以第一行不带 {Newline}，后续行用 {Newline} 分隔。
     private static string XPerfectWindow(LabelConfig L)
     {
-        return "<color=#" + GameCompat.XPerfectHex + ">" + L.XPerfectLabel + "</color>" + L.TimingWindowSeparator + "±{XPerfectMs}ms";
+        string line = "<color=#" + GameCompat.XPerfectHex + ">" + L.XPerfectLabel + "</color>"
+            + L.TimingWindowSeparator + "±{XPerfectMs}ms";
+        // The native window omits XPerfect when the runtime has no valid window
+        // (notably r148 without the external integration). Keep the imported template
+        // equivalent by rendering this line lazily only when its value is positive.
+        return "{If(XPerfectMs > 0, " + QuoteTemplateString(line + "{Newline}") + ", \"\")}";
     }
+
+    private static string QuoteTemplateString(string text)
+        => "\"" + (text ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
     private static string WindowLine(string hex, string label, string msTag)
     {
-        return "{Newline}<color=" + hex + ">" + label + "</color>" + Main.Settings.Labels.TimingWindowSeparator + "±" + msTag + "ms";
+        return "<color=" + hex + ">" + label + "</color>" + Main.Settings.Labels.TimingWindowSeparator + "±" + msTag + "ms";
     }
 
     private static string Head(string label, string sep)

@@ -58,7 +58,8 @@ internal static partial class GameTags
         if (!VersionSafe.IsCoopMode())
         {
             float v = xAcc ? VersionSafe.GetPercentXAcc() : VersionSafe.GetPercentAcc();
-            return float.IsNaN(v) ? 1f : v;
+            if (xAcc) v = AccuracyMath.GetDisplayXAccuracy(VersionSafe.GetHitMarginsCount(), v);
+            return float.IsNaN(v) || float.IsInfinity(v) ? 1f : v;
         }
         try
         {
@@ -66,7 +67,8 @@ internal static partial class GameTags
             if (trackers != null && player >= 0 && player < trackers.Length)
             {
                 float v = xAcc ? trackers[player].percentXAcc : trackers[player].percentAcc;
-                return float.IsNaN(v) ? 1f : v;
+                if (xAcc) v = AccuracyMath.GetDisplayXAccuracy(VersionSafe.GetHitMarginsCountForPlayer(player), v);
+                return float.IsNaN(v) || float.IsInfinity(v) ? 1f : v;
             }
         }
         catch { }
@@ -346,9 +348,6 @@ internal static partial class GameTags
     private static string Colorize(string hex, string text) => "<color=#" + (hex ?? "FFFFFF") + ">" + text + "</color>";
 
     // ===== 杂项 =====
-
-    [Tag("Combo")]
-    internal static double Combo() => GameLifecycleHelper.ComboCount;
 
     [Tag("Newline", TagState.None)]
     internal static string Newline() => "\n";

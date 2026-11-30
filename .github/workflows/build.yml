@@ -36,6 +36,19 @@ jobs:
           msbuild ${{ env.UMM_PROJECT_PATH }} -restore -p:Configuration=Release
           msbuild ${{ env.MELON_PROJECT_PATH }} -restore -p:Configuration=Release
 
+      - name: Run template engine regression tests
+        run: dotnet run --project tools/TemplateEngineTest/TemplateEngineTest.csproj -c Release
+
+      - name: Verify built JS tag runtime allocation guards
+        shell: pwsh
+        run: ./tools/TemplateEngineTest/VerifyBuiltScriptRuntime.ps1
+
+      - name: Run local Harmony script regression tests
+        run: dotnet run --project tools/GameScriptPatchTest/GameScriptPatchTest.csproj -c Release
+
+      - name: Run builtin template import regression tests
+        run: dotnet run --project tools/BuiltinTemplateGeneratorTest/BuiltinTemplateGeneratorTest.csproj -c Release
+
       - name: Verify game API (signature level)
         run: |
           dotnet build tools/VerifyGameApi/VerifyGameApi.csproj -c Release --nologo

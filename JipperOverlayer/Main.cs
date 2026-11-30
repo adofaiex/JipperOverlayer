@@ -83,7 +83,7 @@ public static class Main
             // 三语文案对齐自检（长度 + 哨兵键），错位只会在日志留 Warning。
             Overlayer.Localization.Tr.SelfAudit();
             // 注册用户自定义组合 tag（必须在内置 tag 就绪之后——重名检测依赖内置表）。
-            try { Overlayer.Tags.TagManager.SetCustomTags(Settings.CustomTags); }
+            try { Overlayer.Tags.TagManager.SetCustomTags(Settings.CustomTags, Settings.EnableTagJavaScript); }
             catch (Exception e) { Loader.Warning("TagManager: 自定义 tag 注册失败 " + e.Message); }
 
             if (_overlayGo == null)
@@ -97,6 +97,7 @@ public static class Main
 
             CreateOverlay();
             PatchManager.ApplyAll();
+            Settings.RestoreGameScripts();
             // 先挂补丁再首次 Show，确保局内启用时首个精度/判定/进度事件不会因
             // activeSelf 尚未切换或补丁尚未注册而丢失。StartTile 必须是当前 seqID，
             // 不能把局内重新启用误当成从第 0 格开始的新尝试。
@@ -134,6 +135,8 @@ public static class Main
 
         Log("JipperOverlayer disabled.");
         SceneManager.sceneUnloaded -= OnSceneUnloaded;
+        try { Overlayer.Tags.TagManager.IgnoreGating = false; } catch { }
+        try { Overlayer.Scripting.GameScriptPatches.Clear(); } catch (Exception e) { Loader.Warning("Game JS patch cleanup: " + e.Message); }
         // 隐藏标题开关随模组禁用复位，避免残留 GCS.d_dontShowTitles=true。
         try { GCS.d_dontShowTitles = false; } catch { }
 
@@ -166,6 +169,7 @@ public static class Main
         if (VersionSafe.IsV141OrLater)
         {
             Log("API: v141+ — registering v141 patches");
+            CjkFallbackGlyphPatches.Register();
             V141Patches.RegisterAll();
         }
         else
@@ -215,6 +219,10 @@ public static class Main
 
     private static void OnUpdate(float deltaTime)
     {
+        // The loader can deliver one or more update callbacks during the disable
+        // transition. Do not let a stale HideTitle/FPS tick write game state after
+        // Main.Disable has reset it.
+        if (!_enabled) return;
         XPerfectIntegration.EnsureInitialized();
         // 帧时间戳环形缓冲：{Fps(窗口)}/{FrameTime(窗口)} 的窗口平均与节流数据源。
         try { Overlayer.Tags.FpsTracker.Tick(); } catch { }

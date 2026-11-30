@@ -14,7 +14,7 @@ using JipperOverlayer.Overlayer.Localization;
 
 namespace JipperOverlayer;
 
-public class Settings
+public partial class Settings
 {
     public bool ShowProgress = true, ShowAccuracy, ShowXAccuracy = true;
     public bool ShowMusicTime = true, ShowMapTime, ShowMapTimeIfNotMusic = true;
@@ -240,6 +240,7 @@ public class Settings
     public List<CustomTextLine> CustomTexts = new();
     /// <summary>用户自定义组合 tag（名称 → 模板片段，见 CustomTagDef / TagManager.SetCustomTags）。</summary>
     public List<CustomTagDef> CustomTags = new();
+    public bool EnableTagJavaScript;
 
     [JsonIgnore] public ColorConfig Colors;
     [JsonIgnore] public LabelConfig Labels;
@@ -270,6 +271,8 @@ public class Settings
         needsVisibilityRefresh |= GUI.changed;
         DrawCustomTagsSection();
         needsVisibilityRefresh |= GUI.changed;
+        DrawTextAnimationSection();
+        DrawGameScriptsSection();
         DrawDiagnosticsSection();
         needsVisibilityRefresh |= GUI.changed;
         // RefreshVisibility 会重排文本、字体、位置与原生 UI；只在设置真的改变时执行，
@@ -518,8 +521,18 @@ public class Settings
                     var o = Overlayer.Overlay.Instance;
                     if (o != null) { o.DirtyBpmCache(); o.UpdateBPM(); }
                 });
-                Colors.Bpm.SettingGUI(ColorChanged(() => Overlayer.Overlay.Instance?.UpdateBPM()), Tr.Get(Tr.Key.BpmColor),
-                    () => { Colors.Bpm = new([(0f, Color.white), (1f, Color.magenta)]); Colors.Save(); });
+                Colors.Bpm.SettingGUI(ColorChanged(() =>
+                {
+                    var o = Overlayer.Overlay.Instance;
+                    if (o != null) { o.DirtyBpmCache(); o.UpdateBPM(); }
+                }), Tr.Get(Tr.Key.BpmColor),
+                    () =>
+                    {
+                        Colors.Bpm = new([(0f, Color.white), (1f, Color.magenta)]);
+                        Colors.Save();
+                        var o = Overlayer.Overlay.Instance;
+                        if (o != null) { o.DirtyBpmCache(); o.UpdateBPM(); }
+                    });
                 DrawBpmLineOrder();
                 bool prevShowTimingWindow = ShowTimingWindow;
                 ShowTimingWindow = Tog(Tr.Get(Tr.Key.ShowTimingWindow), ShowTimingWindow);
@@ -593,8 +606,13 @@ public class Settings
             ShowTiming = TogR(Tr.Key.ShowTiming, ShowTiming);
             if (ShowTiming)
             {
-                Colors.JTiming.SettingGUI(ColorChanged(() => Overlay.Instance?.UpdateTime()), Tr.Get(Tr.Key.TimingColor),
-                    () => { Colors.JTiming = new([(0f, Color.red), (1f, Color.green)]); Colors.Save(); });
+                Colors.JTiming.SettingGUI(ColorChanged(() => Overlay.Instance?.ExtendedOverlay?.RefreshTiming()), Tr.Get(Tr.Key.TimingColor),
+                    () =>
+                    {
+                        Colors.JTiming = new([(0f, Color.red), (1f, Color.green)]);
+                        Colors.Save();
+                        Overlay.Instance?.ExtendedOverlay?.RefreshTiming();
+                    });
                 DecSlideField(ref TimingDecimal, "timingDec", Tr.Key.DecimalPrecision, 5,
                     () => Overlay.Instance?.ExtendedOverlay?.RefreshTiming());
                 EnumSelField(ref TimingTextType, Tr.Key.TimingDisplay, TextTypeNames.Name, () =>
@@ -612,7 +630,12 @@ public class Settings
                 DecSlideField(ref HitOffsetDecimal, "hitOffsetDec", Tr.Key.DecimalPrecision, 5,
                     () => Overlay.Instance?.ExtendedOverlay?.RefreshHitOffset());
                 Colors.JHitOffset.SettingGUI(ColorChanged(() => Overlay.Instance?.ExtendedOverlay?.RefreshHitOffset()), Tr.Get(Tr.Key.HitOffsetColor),
-                    () => { Colors.JHitOffset = new([(0f, Color.red), (1f, Color.green)]); Colors.Save(); });
+                    () =>
+                    {
+                        Colors.JHitOffset = new([(0f, Color.red), (1f, Color.green)]);
+                        Colors.Save();
+                        Overlay.Instance?.ExtendedOverlay?.RefreshHitOffset();
+                    });
                 HelpLabel(Tr.Get(Tr.Key.HelpHitOffset));
             }
             DrawGlobalColorsSection();
@@ -1818,6 +1841,10 @@ public class Settings
                 GUILayout.EndHorizontal();
             }
         }
+        // GUILayout.Button does not set GUI.changed, but the per-row font/alignment/style
+        // selectors only set lookChanged. Promote that flag before the shared refresh/save
+        // gate or those controls appear clickable while doing nothing.
+        if (lookChanged) GUI.changed = true;
         if (remove >= 0)
         {
             CustomTexts.RemoveAt(remove);
@@ -1883,12 +1910,7 @@ public class Settings
 
     /// <summary>生成 ColorRange 表达式（atMax 留空则不带顶格参数）。</summary>
     static string GradExpr(string tag, double min, double max, string from, string to, string ease, string atMax)
-    {
-        string s = "ColorRange(" + tag + "," + FxN(min) + "," + FxN(max) + "," + from + "," + to;
-        if (!string.IsNullOrEmpty(ease)) s += "," + ease;
-        if (!string.IsNullOrEmpty(atMax)) s += ",,," + atMax;
-        return s + ")";
-    }
+        => Overlayer.Tags.TagExpressionBuilder.ColorRange(tag, min, max, from, to, ease, atMax);
 
     // ===== 效果工具面板（渐变 / 动画 / 缓动 三个专属分页）=====
 
@@ -2145,6 +2167,11 @@ public class Settings
         GUI.changed = false;
 
         HelpLabel(Tr.Get(Tr.Key.CustomTagHint));
+        EnableTagJavaScript = Tog(Tr.Get(Tr.Key.EnableTagJavaScript), EnableTagJavaScript);
+        HelpLabel(Tr.Get(Tr.Key.TagJavaScriptHint));
+        HelpLabel(AdvancedText("补丁赋值模式：用高级补丁的 setTag('名称', 值) 写入。首次写入前或撤销后显示默认文本。",
+            "Patch value mode: write with setTag('name', value) in an advanced patch. Shows the default before the first write or after revocation.",
+            "패치 값 모드: 고급 패치의 setTag('이름', 값)으로 씁니다. 처음 쓰기 전이나 취소 후에는 기본값을 표시합니다."));
 
         GUILayout.BeginHorizontal();
         GUILayout.Space(16);
@@ -2168,9 +2195,24 @@ public class Settings
             GUILayout.Label("tag", GUILayout.Width(34));
             def.Name = GUILayout.TextField(def.Name ?? "", GUILayout.Width(120));
             GUILayout.Label("=", GUILayout.Width(14));
-            def.Template = GUILayout.TextField(def.Template ?? "", GUILayout.ExpandWidth(true));
+            def.FromGamePatch = GUILayout.Toggle(def.FromGamePatch, AdvancedText("由高级补丁赋值", "Patch value", "패치 값"), GUILayout.ExpandWidth(false));
+            if (!def.FromGamePatch)
+            {
+                def.UseJavaScript = GUILayout.Toggle(def.UseJavaScript, "JS", GUILayout.Width(44));
+                if (!def.UseJavaScript) def.Template = GUILayout.TextField(def.Template ?? "", GUILayout.ExpandWidth(true));
+            }
             if (GUILayout.Button("X", GUILayout.Width(24))) remove = i;
             GUILayout.EndHorizontal();
+            if (def.FromGamePatch)
+            {
+                using (new GUILayout.HorizontalScope())
+                {
+                    GUILayout.Label(AdvancedText("默认文本", "Default text", "기본 텍스트"), GUILayout.ExpandWidth(false));
+                    def.PatchDefault = GUILayout.TextField(def.PatchDefault ?? "", 512);
+                }
+            }
+            else if (def.UseJavaScript)
+                def.Script = GUILayout.TextArea(def.Script ?? "", 4096, GUILayout.MinHeight(54));
         }
         if (remove >= 0)
         {
@@ -2181,7 +2223,7 @@ public class Settings
         if (GUI.changed)
         {
             // 名称/模板变更即时注册（非法名与内置重名在日志告警并跳过）。
-            Overlayer.Tags.TagManager.SetCustomTags(CustomTags);
+            Overlayer.Tags.TagManager.SetCustomTags(CustomTags, EnableTagJavaScript);
             GUI.changed = true;
             var o = Overlay.Instance;
             if (o != null && o.GameObject.activeSelf)
@@ -2277,7 +2319,7 @@ public class Settings
         {
             HelpLabel(Tr.Get(Tr.Key.TagListHint));
 
-            // 搜索框：按 tag 名或说明过滤（忽略大小写）；117 个 tag 逐个翻太低效。
+            // 搜索框：按 tag 名或说明过滤（忽略大小写）；129 个内置 tag 逐个翻太低效。
             GUILayout.BeginHorizontal();
             GUILayout.Space(16);
             GUILayout.Label(Tr.Get(Tr.Key.TagSearch), GUILayout.Width(60));
@@ -2722,6 +2764,9 @@ public class Settings
         CheckFinite(ref s.HitOffsetX); CheckFinite(ref s.HitOffsetY);
         CheckAlign(ref s.MainAlign); CheckAlign(ref s.BPMAlign); CheckAlign(ref s.JudgeAlign);
         CheckAlign(ref s.ComboAlign); CheckAlign(ref s.ComboValAlign); CheckAlign(ref s.TimingAlign); CheckAlign(ref s.AttemptAlign);
+        if (s.CustomTexts == null) { s.CustomTexts = new List<CustomTextLine>(); changed = true; }
+        if (s.CustomTags == null) { s.CustomTags = new List<CustomTagDef>(); changed = true; }
+        if (s.GameScriptPatchList == null) { s.GameScriptPatchList = new List<Overlayer.Scripting.GameScriptPatch>(); changed = true; }
         if (s.TextEffects == null) { s.TextEffects = new TextEffectConfig(); changed = true; }
         if (s.TextEffects.ShadowColor == null) { s.TextEffects.ShadowColor = new ColorCache(new Color(0, 0, 0, 0.5f)); changed = true; }
         if (s.TextEffects.OutlineColor == null) { s.TextEffects.OutlineColor = new ColorCache(Color.black); changed = true; }
@@ -2965,12 +3010,28 @@ public class Settings
             using var reader = new StreamReader(path);
             var xml = new XmlSerializer(typeof(Settings));
             var s = (Settings)xml.Deserialize(reader);
+            if (s == null) throw new InvalidDataException("Settings.xml contained no settings object.");
             // 迁移必须在序列化之前完成（旧写法先序列化再迁移，迁移结果落不了盘）
             ApplyLegacyExtendedOverlayMigrationXml(s, xmlText);
-            var json = JsonConvert.SerializeObject(s, Formatting.Indented);
-            Loader.WriteAllTextAtomic(SettingsPath(), json);
-            File.Delete(path);
-            Loader.Log("Settings: migrated from XML to JSON");
+            try
+            {
+                var json = JsonConvert.SerializeObject(s, Formatting.Indented);
+                Loader.WriteAllTextAtomic(SettingsPath(), json);
+                try { File.Delete(path); }
+                catch (Exception deleteError)
+                {
+                    // Settings.json is already durable. A locked/read-only legacy XML must not
+                    // discard the successfully migrated object and reset this session to defaults.
+                    Loader.Warning($"Settings: migrated to JSON but could not remove Settings.xml: {deleteError.Message}");
+                }
+                Loader.Log("Settings: migrated from XML to JSON");
+            }
+            catch (Exception saveError)
+            {
+                // Keep the successfully loaded values for this session and leave the XML in
+                // place so the migration can be retried instead of silently using defaults.
+                Loader.Warning($"Settings: loaded Settings.xml but could not save Settings.json: {saveError.Message}");
+            }
             return s;
         }
         catch (Exception e)

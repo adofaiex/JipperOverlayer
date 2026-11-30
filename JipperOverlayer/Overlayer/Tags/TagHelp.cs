@@ -212,6 +212,10 @@ internal static class TagHelp
             E("MarginCombo", "当前连击段：MarginCombo(XP|A) 只数 XPerfect 与 Auto（支持缩写/全名，| 分隔）", "Current combo restricted to judgements: MarginCombo(XP|A) (aliases or full names, | separated)", "지정 판정만 세는 현재 콤보: MarginCombo(XP|A) (약어/전체 이름, | 구분)"),
             E("MarginMaxCombo", "本次尝试中该判定集合的最大连击段", "Best run of that judgement set this run", "이번 런에서 해당 판정 집합의 최대 콤보")),
 
+        new("条件与动画", "Conditions & animations", "조건과 애니메이션",
+            E("If", "只渲染命中的分支：{If(Combo >= 100, \"百连达成！\", \"连击 {Combo}\")}。支持布尔、数值和文本比较。", "Render only the selected branch: {If(Combo >= 100, \"Milestone!\", \"Combo {Combo}\")}. Supports boolean, numeric and text comparisons.", "선택된 분기만 표시합니다. 불리언, 숫자, 텍스트 비교를 지원합니다."),
+            E("Pulse", "条件由假变真时播放一次：{Pulse(Combo >= 100,108,140,300,OutExpo)}，参数为条件、常态值、峰值、毫秒和缓动。", "One pulse per false-to-true transition: {Pulse(Combo >= 100,108,140,300,OutExpo)}. Args: condition, rest, peak, milliseconds, easing.", "조건이 거짓에서 참이 될 때 한 번 실행합니다. 인수: 조건, 기본값, 최대값, 밀리초, 이징.")),
+
         new("工具", "Utility", "유틸리티",
             E("Newline", "换行符", "Newline character", "줄바꿈 문자"),
             E("PColor", "玩家颜色 hex（不含 #），用法 <color=#{PColor(1)}>", "Player colour hex (no #): <color=#{PColor(1)}>", "플레이어 색상 hex (# 없이): <color=#{PColor(1)}>")),
@@ -233,6 +237,10 @@ internal static class TagHelp
             "{Title} <color=#888888>- {Artist}</color>"),
         new("判定连击", "Judgement combo", "판정 콤보",
             "XP {MarginCombo(XP)} (max {MarginMaxCombo(XP)})"),
+        new("条件切换", "Conditional text", "조건 텍스트",
+            "{If(IsPaused, \"Paused\", \"Combo {Combo}\")}"),
+        new("百连动画", "Milestone pulse", "콤보 달성 효과",
+            "<size={Pulse(Combo >= 100,108,140,300,OutExpo):0.##}>{Combo}</size>"),
         new("连击弹跳", "Combo bounce", "콤보 바운스",
             "<size={MovingMan(Combo,140,108,108,300)}>{Combo}</size>"),
     };

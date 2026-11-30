@@ -381,10 +381,63 @@ internal static class GameCompat
 /// 即每个完美 +0.01%，acc 可以超过 100%；FailedFloor 每个再扣 0.01%。
 /// 「潜力值」= 剩余格子全部满分时最终能达到的值。
 /// </summary>
-internal static class AccuracyMath
+internal static partial class AccuracyMath
 {
-    /// <summary>XPerfect 的分值（r149+ 原生 HitMarginXScores：X=2、Perfect±=1）。</summary>
-    public const int XPerfectValue = 2;
+
+    private static bool _nativeXAccuracyWeightsProbed;
+    private static int[] _nativeXAccuracyMarginIndexes;
+    private static double[] _nativeXAccuracyWeights;
+
+    /// <summary>
+    /// 使用游戏实际的 margin 权重，从可恢复的命中计数重建 X 准度。
+    /// Continue 会恢复 hitMarginsCount，但其派生计数 playerHitMarginCount
+    /// 未持久化；直接读 percentXAcc 会短暂得到 Infinity 或逐击收敛的错误值。
+    /// </summary>
+    public static float GetDisplayXAccuracy(int[] hits, float nativeValue)
+    {
+        if (HitMarginCompat.HasNativeXPerfect && TryGetNativeXAccuracyWeights(out var indexes, out var weights))
+            return NativeXAccuracyCalculator.Calculate(
+                hits, indexes, weights, HitMarginCompat.FailedFloor,
+                GameRefs.CheckpointsUsed, GameRefs.EditorInstance != null);
+
+        return float.IsNaN(nativeValue) || float.IsInfinity(nativeValue) ? 1f : nativeValue;
+    }
+
+    private static bool TryGetNativeXAccuracyWeights(out int[] indexes, out double[] weights)
+    {
+        if (!_nativeXAccuracyWeightsProbed)
+        {
+            _nativeXAccuracyWeightsProbed = true;
+            try
+            {
+                var helperType = AccessTools.TypeByName("HitMarginHelper");
+                var field = helperType == null ? null : AccessTools.Field(helperType, "PlayerHitMarginWeights");
+                if (field?.GetValue(null) is System.Collections.IDictionary source && source.Count > 0)
+                {
+                    var marginIndexes = new List<int>(source.Count);
+                    var marginWeights = new List<double>(source.Count);
+                    foreach (System.Collections.DictionaryEntry entry in source)
+                    {
+                        if (entry.Key == null || entry.Value == null)
+                            throw new InvalidOperationException("Invalid PlayerHitMarginWeights entry.");
+                        marginIndexes.Add(Convert.ToInt32(entry.Key));
+                        marginWeights.Add(Convert.ToDouble(entry.Value));
+                    }
+
+                    _nativeXAccuracyMarginIndexes = marginIndexes.ToArray();
+                    _nativeXAccuracyWeights = marginWeights.ToArray();
+                }
+            }
+            catch (Exception e)
+            {
+                Loader.Warning($"AccuracyMath: Cannot read native XAccuracy weights ({e.GetType().Name}: {e.Message})");
+            }
+        }
+
+        indexes = _nativeXAccuracyMarginIndexes;
+        weights = _nativeXAccuracyWeights;
+        return indexes != null && weights != null && indexes.Length == weights.Length;
+    }
 
     /// <summary>r149+：Midspin 不算已判定格。
     /// 必须从 hits 自身求和而不是用 seqID：AddHit（我们的更新在此触发）先于
@@ -405,35 +458,6 @@ internal static class AccuracyMath
         int sum = 0;
         for (int i = 0; i < hits.Length; i++) sum += hits[i];
         return sum;
-    }
-
-    /// <summary>已判定的「计分格」数（滞后无关）。auto 地板与 midspin 都不计分
-    /// （原生 PlayerHitMarginTypes 不含这两项），不计入已判定格数。
-    /// 必须从 hits 自身求和而不是用 seqID：命中瞬间 currentSeqID 恒落后一格
-    /// （AddHit 先于 MoveToNextFloor 推进 seqID），用 seqID 会把满分算成 MAX−2。</summary>
-    public static int GetScoredJudgedTiles(int[] hits)
-    {
-        if (hits == null) return 0;
-        return SumHits(hits)
-            - HitMarginCompat.Get(hits, HitMarginCompat.Auto)
-            - HitMarginCompat.Get(hits, HitMarginCompat.Midspin);
-    }
-
-    /// <summary>XScore 三元组（JRP 口径，参照 JipperResourcePack 的 UpdateXScore/SetXScore）：
-    ///   分母 maxXScore = 已判定计分格数 × 2      （不是「地图满分 − 2×剩余」）
-    ///   剩余计分格    = 地图计分格总数 − 已判定计分格数
-    ///   潜力值        = xScore + 剩余计分格 × 2
-    /// 分母改用「已判定格数」后，命中瞬间的位置滞后（一格）不再影响 MAX−n：
-    /// 结算界面与原生 DetailedResults（maxXScore − xScore，剩余项非编辑器恒为 0）一致。
-    /// 地图计分格总数 = 原生 maxXScore ÷ 2（= 原生 PlayerHitFloors.Count）。</summary>
-    public static void GetXScoreValues(int[] hits, int xScore, int mapMax,
-        out int maxXScore, out int potentialXScore)
-    {
-        int scored = GetScoredJudgedTiles(hits);
-        int totalScored = mapMax / XPerfectValue;
-        int remaining = Math.Max(0, totalScored - scored);
-        maxXScore = scored * XPerfectValue;
-        potentialXScore = xScore + remaining * XPerfectValue;
     }
 
     /// <summary>剩余未判定格数（终点格不算）。</summary>

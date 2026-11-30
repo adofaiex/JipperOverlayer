@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.RegularExpressions;
+using JipperOverlayer.Overlayer.Scripting;
 
 namespace JipperOverlayer.Overlayer.Tags;
 
@@ -32,7 +34,26 @@ internal static class TagManager
     private static readonly HashSet<string> Warned = new(StringComparer.Ordinal);
 
     // ===== 用户自定义组合 tag（设置面板「自定义 tag」分区）=====
-    private static readonly Dictionary<string, string> CustomTags = new(StringComparer.Ordinal);
+    private sealed class CustomEntry
+    {
+        internal string Source;
+        internal bool IsScript;
+        internal bool IsPatchValue;
+        internal ScriptTagRuntime Runtime;
+        internal bool Warned;
+        internal readonly Dictionary<int, ScriptSample> Samples = new();
+    }
+    private readonly struct ScriptSample
+    {
+        internal readonly object Value;
+        internal readonly long RetryAt;
+        internal readonly bool Frozen;
+        internal ScriptSample(object value, long retryAt, bool frozen = false) { Value = value; RetryAt = retryAt; Frozen = frozen; }
+    }
+    private static Dictionary<string, CustomEntry> CustomTags = new(StringComparer.Ordinal);
+    private static bool _scriptsEnabled;
+    private static int _scriptDepth;
+    internal static int DefinitionRevision { get; private set; }
     private static int CustomEvalDepth;
     private static readonly Regex CustomTagNamePattern = new("^[A-Za-z0-9_]+$");
     private static readonly object[] EmptyArgs = Array.Empty<object>();
@@ -42,7 +63,8 @@ internal static class TagManager
     public static List<string> GetTagNames()
     {
         EnsureRegistered();
-        var names = new List<string>(Tags.Keys);
+        var names = new List<string>(Tags.Keys) { "If", "Pulse" };
+        names.AddRange(CustomTags.Keys);
         names.Sort(StringComparer.Ordinal);
         return names;
     }
@@ -155,18 +177,103 @@ internal static class TagManager
     /// 注册/刷新用户自定义组合 tag（设置面板「自定义 tag」分区编辑，Settings 加载与 UI 变更时调用）。
     /// 名称仅限字母/数字/下划线；与内置 tag 重名的会被拒绝并告警。
     /// </summary>
-    public static void SetCustomTags(IEnumerable<CustomTagDef> defs)
+    public static void SetCustomTags(IEnumerable<CustomTagDef> defs, bool scriptsEnabled = false)
     {
-        CustomTags.Clear();
-        if (defs == null) return;
+        var previous = CustomTags;
+        CustomTags = new Dictionary<string, CustomEntry>(StringComparer.Ordinal);
+        bool toggled = _scriptsEnabled != scriptsEnabled;
+        _scriptsEnabled = scriptsEnabled;
+        DefinitionRevision++;
         EnsureRegistered();
-        foreach (var d in defs)
+        foreach (var d in defs ?? Array.Empty<CustomTagDef>())
         {
             if (d == null || string.IsNullOrWhiteSpace(d.Name)) continue;
             var name = d.Name.Trim();
             if (!CustomTagNamePattern.IsMatch(name)) { WarnOnce("TagManager: 自定义 tag 名含非法字符，已跳过 " + name); continue; }
-            if (Tags.ContainsKey(name)) { WarnOnce("TagManager: 自定义 tag 与内置重名，已跳过 " + name); continue; }
-            CustomTags[name] = d.Template ?? "";
+            if (Tags.ContainsKey(name) || TemplateEngine.IsNodeName(name)) { WarnOnce("TagManager: 自定义 tag 与内置重名，已跳过 " + name); continue; }
+            if (d.FromGamePatch && !GameScriptControl.IsKey(name)) { WarnOnce("TagManager: 补丁 tag 名称最多 64 个字符，已跳过 " + name); continue; }
+            if (CustomTags.ContainsKey(name)) { WarnOnce("TagManager: 自定义 tag 重名，已跳过后者 " + name); continue; }
+            bool script = !d.FromGamePatch && d.UseJavaScript;
+            string source = (d.FromGamePatch ? d.PatchDefault : script ? d.Script : d.Template) ?? "";
+            if (previous.TryGetValue(name, out var old) && old.IsScript == script && old.IsPatchValue == d.FromGamePatch && old.Source == source)
+            {
+                if (toggled) old.Samples.Clear();
+                CustomTags[name] = old;
+            }
+            else CustomTags[name] = new CustomEntry { Source = source, IsScript = script, IsPatchValue = d.FromGamePatch };
+        }
+        var names = new List<string>();
+        foreach (var pair in CustomTags) if (pair.Value.IsPatchValue) names.Add(pair.Key);
+        PatchTagValues.SetNames(names);
+    }
+
+    internal static bool TryGetCustomTemplate(string name, out string template, out bool script)
+    {
+        template = null;
+        script = false;
+        if (name == null || !CustomTags.TryGetValue(name, out var entry)) return false;
+        script = entry.IsScript || entry.IsPatchValue; // Either value source needs the periodic refresh; neither expands a child template.
+        if (script) return true;
+        template = entry.Source;
+        return true;
+    }
+
+    // JS may only read built-in tag values; no callbacks into custom scripts/templates.
+    private static object ReadScriptTag(string expression, ref bool frozenInput)
+    {
+        if (string.IsNullOrEmpty(expression) || expression.Length > 256
+            || !TagArgParser.TrySplit(expression, out var name, out var args)
+            || !Tags.TryGetValue(name, out var entry)
+            || name == "EasedValue" || name == "MovingMan" || name == "ColorRange") return null;
+        if (IsBlockedState(entry.State))
+        {
+            frozenInput = true;
+            return null;
+        }
+        return TryInvoke(name, args, out var value) ? value : null;
+    }
+
+    private static bool TryScript(string name, CustomEntry entry, out object result)
+    {
+        result = null;
+        if (!_scriptsEnabled || _scriptDepth != 0 || string.IsNullOrWhiteSpace(entry.Source)) return false;
+        int player = CurrentPlayer;
+        if (entry.Samples.TryGetValue(player, out var cached) && Stopwatch.GetTimestamp() < cached.RetryAt)
+        {
+            result = cached.Value;
+            if (cached.Frozen) TemplateEngine.MarkObservationFrozen();
+            return result != null;
+        }
+        object lastValue = entry.Samples.TryGetValue(player, out var previous) ? previous.Value : null;
+        _scriptDepth++;
+        bool completed = false;
+        bool frozenInput = false;
+        try
+        {
+            entry.Runtime ??= new ScriptTagRuntime(entry.Source);
+            completed = entry.Runtime.TryEvaluate(expression => ReadScriptTag(expression, ref frozenInput), out result, out var error);
+            if (frozenInput)
+            {
+                TemplateEngine.MarkObservationFrozen();
+                result = lastValue;
+                return result != null;
+            }
+            if (!completed && !entry.Warned) { entry.Warned = true; Loader.Warning("JavaScript tag failed: " + name + " (" + error + ")"); }
+            return completed && result != null;
+        }
+        catch (Exception e) when (e is not OutOfMemoryException and not StackOverflowException)
+        {
+            result = null;
+            if (!entry.Warned) { entry.Warned = true; Loader.Warning("JavaScript tag failed: " + name + " (" + e.GetType().Name + ")"); }
+            return false;
+        }
+        finally
+        {
+            _scriptDepth--;
+            if (entry.Samples.Count >= 16 && !entry.Samples.ContainsKey(player)) entry.Samples.Clear();
+            long cooldown = completed || frozenInput ? Stopwatch.Frequency / 10 : Stopwatch.Frequency;
+            entry.Samples[player] = new ScriptSample(frozenInput ? lastValue : completed ? result : null,
+                Stopwatch.GetTimestamp() + cooldown, frozenInput);
         }
     }
 
@@ -183,13 +290,19 @@ internal static class TagManager
         {
             // 用户自定义组合 tag：展开其模板片段（深度限制防环引用）。
             // 展开失败/空模板不告警——原样保留由模板层处理，避免菜单里每帧刷日志。
-            if (CustomTags.TryGetValue(name, out var ctpl))
+            if (CustomTags.TryGetValue(name, out var custom))
             {
+                if (custom.IsPatchValue)
+                {
+                    if (!PatchTagValues.TryRead(name, out result)) result = custom.Source;
+                    return true;
+                }
+                if (custom.IsScript) return TryScript(name, custom, out result);
                 if (CustomEvalDepth >= 4) return false;
                 CustomEvalDepth++;
                 try
                 {
-                    result = TemplateEngine.EvaluateKeepContext(ctpl);
+                    result = TemplateEngine.EvaluateKeepContext(custom.Source);
                     return result != null;
                 }
                 finally { CustomEvalDepth--; }
@@ -284,7 +397,11 @@ internal static class TagManager
         }
         if (value is IConvertible && (target.IsPrimitive || target == typeof(decimal)))
         {
-            return Convert.ChangeType(value, target, CultureInfo.InvariantCulture);
+            object converted = Convert.ChangeType(value, target, CultureInfo.InvariantCulture);
+            if (target == typeof(float) && (float.IsNaN((float)converted) || float.IsInfinity((float)converted))
+                || target == typeof(double) && (double.IsNaN((double)converted) || double.IsInfinity((double)converted)))
+                throw new FormatException("Non-finite numeric argument.");
+            return converted;
         }
         throw new InvalidCastException("无法把 " + value.GetType().FullName + " 转为 " + target.FullName);
     }
@@ -295,8 +412,10 @@ internal static class TagManager
         if (text.Length == 0) return DefaultOf(target);
         if (target == typeof(int) && int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var i)) return i;
         if (target == typeof(long) && long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var l)) return l;
-        if (target == typeof(float) && float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var f)) return f;
-        if (target == typeof(double) && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var d)) return d;
+        if (target == typeof(float) && float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var f))
+            return float.IsNaN(f) || float.IsInfinity(f) ? throw new FormatException("Non-finite numeric argument.") : f;
+        if (target == typeof(double) && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var d))
+            return double.IsNaN(d) || double.IsInfinity(d) ? throw new FormatException("Non-finite numeric argument.") : d;
         if (target == typeof(bool) && bool.TryParse(text, out var bl)) return bl;
         if (target.IsEnum) return Enum.Parse(target, text, true);
         return Convert.ChangeType(text, target, CultureInfo.InvariantCulture);
@@ -346,12 +465,14 @@ internal static class TagManager
             if (target == typeof(float))
             {
                 if (!float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var f)) return false;
+                if (float.IsNaN(f) || float.IsInfinity(f)) return false;
                 converted = f;
                 return true;
             }
             if (target == typeof(double))
             {
                 if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var d)) return false;
+                if (double.IsNaN(d) || double.IsInfinity(d)) return false;
                 converted = d;
                 return true;
             }

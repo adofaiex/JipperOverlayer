@@ -69,6 +69,7 @@ public static class Tr
         SfxGradient, SfxAnim, SfxEase, SizeHint,
         AlignTL, AlignT, AlignTR, AlignL, AlignC, AlignR, AlignBL, AlignB, AlignBR,
         StyleCompactRegular, StyleCompactBold, StyleCompactItalic, StyleCompactBoldItalic,
+        EnableTagJavaScript, TagJavaScriptHint,
         Count
     }
 
@@ -139,7 +140,8 @@ public static class Tr
              "Custom Text Lines", "Extra lines you define yourself. Each line is a template; pick Free to place it with its own X/Y offset, or one of the stack slots (Main / BPM / Judge / Combo) to dock it right under the last line of that group.",
              "Add Line", "Stack", "Free", "Main", "BPM", "Judge", "Combo", "Align", "Style", "Font", "Main", "Search", "Hide Title", "Examples", "Import Built-in", "Text colour", "Show outside play", "Effect tools", "Insert", "Custom tags", "Name = letters/digits/underscore. Template may reference any tag (incl. other custom tags; avoid cycles). Changes apply instantly.", "Add tag", "Gradient", "Animation", "Easing", "Template <size> tag wins",
              "TL", "T", "TR", "L", "C", "R", "BL", "B", "BR",
-             "Regular", "B", "I", "B+I" ],
+             "Regular", "B", "I", "B+I",
+             "Enable custom JavaScript tags", "JavaScript is off by default. Mark a custom tag JS and enter an expression, e.g. tag(\"Combo\") >= 100 ? \"Milestone!\" : \"\". Only built-in tag reads are allowed." ],
 
         /* 1  Korean */ [ "크기", "진행도 표시", "정확도 표시", "X정확도 표시",
             "음악 시간 표시", "맵 시간 표시", "음악 없을 때 맵 시간",
@@ -206,7 +208,8 @@ public static class Tr
              "사용자 정의 텍스트", "직접 추가하는 줄입니다. 각 줄은 템플릿이며, Free 는 자체 X/Y 위치로, 스택 슬롯(메인 / BPM / 판정 / 콤보)은 해당 그룹의 마지막 줄 바로 아래에 이어서 배치합니다.",
              "줄 추가", "스택", "자유", "메인", "BPM", "판정", "콤보", "정렬", "스타일", "글꼴", "메인", "검색", "제목 숨기기", "예시", "내장 렌더링 가져오기", "텍스트 색상", "플레이 외 표시", "이펙트 도구", "삽입", "커스텀 태그", "이름 = 영문/숫자/밑줄. 템플릿은 모든 태그를 참조할 수 있습니다(다른 커스텀 태그 포함, 순환 금지). 변경 즉시 적용.", "태그 추가", "그라데이션", "애니메이션", "이징", "템플릿 <size> 태그가 우선",
              "좌상", "상", "우상", "좌", "중", "우", "좌하", "하", "우하",
-             "보통", "B", "I", "B+I" ],
+             "보통", "B", "I", "B+I",
+             "사용자 JavaScript 태그 활성화", "JavaScript는 기본적으로 꺼져 있습니다. 태그에 JS를 표시하고 식을 입력하세요. 기본 태그 값만 읽을 수 있습니다." ],
 
         /* 2  Chinese */ [ "大小", "显示进度", "显示准确率", "显示X准确率",
             "显示音乐时间", "显示地图时间", "无音乐时显示地图时间",
@@ -273,7 +276,8 @@ public static class Tr
              "自定义文本行", "自己新增的文本行。每行是一个模板：选「自由」用自己的 X/Y 定位，选主栈 / BPM / 判定 / 连击则接在该组最后一行下面。",
              "添加一行", "进栈", "自由", "主栈", "BPM", "判定", "连击", "对齐", "样式", "字体", "主", "搜索", "隐藏标题", "示例", "导入内置渲染", "文本颜色", "非游玩时显示", "效果工具", "插入", "自定义 tag", "名称 = 字母/数字/下划线。模板可引用任意 tag（含其他自定义 tag，注意别成环）。改完立即生效。", "添加 tag", "渐变", "动画", "缓动", "模板 <size> 优先",
              "左上", "上", "右上", "左", "中", "右", "左下", "下", "右下",
-             "常", "B", "I", "B+I" ],
+             "常", "B", "I", "B+I",
+             "启用自定义 JavaScript tag", "JavaScript 默认关闭。勾选某条自定义 tag 的 JS，再输入表达式，例如 tag(\"Combo\") >= 100 ? \"百连达成！\" : \"\"。只能读取内置 tag。" ],
     ];
 
     public static string Get(Key key)
@@ -308,6 +312,7 @@ public static class Tr
                 (Key.SizeHint, "Template <size> tag wins"),
                 (Key.TemplateExamples, "Examples"),
                 (Key.AlignTL, "TL"),
+                (Key.EnableTagJavaScript, "Enable custom JavaScript tags"),
             };
             foreach (var (key, want) in canaries)
             {

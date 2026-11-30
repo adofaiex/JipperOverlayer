@@ -27,10 +27,9 @@ public class OverlayTextManagerNormal : IOverlayTextManager
     {
         var s = Main.Settings;
         var labels = s.Labels;
-        float xacc = VersionSafe.GetPercentXAcc();
-        if (float.IsNaN(xacc)) xacc = 1;
         int seqID = GameRefs.CurrentSeqID;
         int[] hits = overlay.Hit;
+        float xacc = AccuracyMath.GetDisplayXAccuracy(hits, VersionSafe.GetPercentXAcc());
         int judged = AccuracyMath.GetJudgedTiles(hits, seqID);
         int remaining = AccuracyMath.GetRemainingTiles(seqID);
 
@@ -81,15 +80,13 @@ public class OverlayTextManagerNormal : IOverlayTextManager
     {
         var s = Main.Settings;
         var trackers = scrMistakesManager.marginTrackers;
-        bool native = AccuracyMath.TryGetNativeXScore(trackers is { Length: > 0 } ? trackers[0] : null,
-            out int x, out int mapMax);
+        var tracker = trackers is { Length: > 0 } ? trackers[0] : null;
+        bool native = AccuracyMath.TryGetNativeXScore(tracker, out int x, out int mapMax);
         int soFarMax, potentialX, potentialTotal;
         if (native)
         {
-            // JRP 口径：分母 = 已判定计分格数 × 2，剩余格只用于潜力值。
-            // 这样命中瞬间的位置滞后（currentSeqID 落后一格）不会再让 MAX−n 少 2 分，
-            // 结算界面与原生 DetailedResults（maxXScore − xScore）完全一致。
-            AccuracyMath.GetXScoreValues(hits, x, mapMax, out soFarMax, out potentialX);
+            // 命中计数扣除已确认未推进的额外按键，普通命中仍不依赖滞后的 currentSeqID。
+            AccuracyMath.GetXScoreValues(hits, x, mapMax, out soFarMax, out potentialX, tracker);
             potentialTotal = mapMax;
         }
         else

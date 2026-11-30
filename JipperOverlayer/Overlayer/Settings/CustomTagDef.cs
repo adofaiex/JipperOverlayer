@@ -9,4 +9,8 @@ public class CustomTagDef
 {
     public string Name = "";
     public string Template = "";
+    public bool UseJavaScript;
+    public bool FromGamePatch;
+    public string PatchDefault = "";
+    public string Script = "";
 }
