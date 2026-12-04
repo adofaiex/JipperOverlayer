@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.1.8-rc.1 — 2026-12-04
+
+This is a prerelease. Automated build and regression checks passed, but in-game validation is still pending for static Chinese text after a font rescan, pseudo BPM redisplay, hidden built-in row sampling, and custom group layout. UMM uses numeric package version 1.1.8.0; the release tag and assembly informational version identify this as RC1. The stable update index remains unchanged.
+
 ### Features
 
 - **Visual text animation graphs**: build and preview Trigger, Delay, Tween and Output graphs per custom text row. Named spans animate their TextMeshPro mesh without changing line layout.
