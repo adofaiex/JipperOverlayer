@@ -24,6 +24,12 @@ internal sealed class GameScriptStateStore(string path, Action<string, string> w
     private ApplyGameScripts ApplyScripts => applyScripts ?? GameScriptPatches.Apply;
     internal IReadOnlyList<GameScriptPatch> Approved => _state.Applied;
 
+    internal bool AttachDrafts(IEnumerable<GameScriptPatch> drafts)
+    {
+        AssociateDrafts(drafts, _state.Applied);
+        return !SameDrafts(drafts, _state.Applied);
+    }
+
     internal string Restore(IEnumerable<GameScriptPatch> drafts, out bool enabled, out bool dirty)
     {
         enabled = dirty = false;

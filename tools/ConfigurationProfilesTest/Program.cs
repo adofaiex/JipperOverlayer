@@ -1,0 +1,93 @@
+using System;
+using System.IO;
+using JipperOverlayer;
+using Newtonsoft.Json.Linq;
+
+string dir = Path.Combine(Path.GetTempPath(), "JipperProfiles-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(dir);
+int checks = 0;
+try
+{
+    string path = Path.Combine(dir, "Profiles.json");
+    JObject Data(string value) => JObject.Parse("{Settings:{Value:'" + value + "',CustomTexts:[{Template:'{Combo}'}]},Colors:{Progress:{List:[{Color:'FF00AA'}]}},Labels:{ProgressTemplate:'{Progress}'}}");
+    void Check(bool condition, string name) { if (!condition) throw new Exception(name); checks++; }
+    void Reject(Action action, string name) { bool rejected = false; try { action(); } catch { rejected = true; } Check(rejected, name); }
+    var initial = Data("original");
+    var store = new ConfigurationProfiles(path, initial, Loader.WriteAllTextAtomic);
+    string original = store.ActiveId;
+    Check(store.Profiles.Count == 1 && store.ActiveName == "Default", "Legacy configuration becomes the default profile");
+    initial["Settings"]["Value"] = "mutated";
+    Check(store.ActiveData["Settings"]["Value"].Value<string>() == "original", "Initial configuration is cloned");
+    string other = store.Create("中文配置", Data("other"), Data("edited"));
+    Check(store.Get(original)["Settings"]["Value"].Value<string>() == "edited", "Creating persists current unsaved changes");
+    Check(store.ActiveId == original, "Creating does not change selection");
+    store.Switch(other, Data("before-switch"));
+    Check(store.Get(original)["Settings"]["Value"].Value<string>() == "before-switch", "Switch saves outgoing changes");
+    var reopened = new ConfigurationProfiles(path, Data("ignored"), Loader.WriteAllTextAtomic);
+    Check(reopened.ActiveId == other && reopened.ActiveName == "中文配置", "Restart restores selection and Unicode name");
+    Check(JToken.DeepEquals(reopened.ActiveData, Data("other")), "Complete settings/colors/templates snapshot persists");
+    var view = reopened.Profiles;
+    view[0].Data.RemoveAll();
+    view[0].Name = "corrupt";
+    Check(reopened.Profiles[0].Name == "Default" && reopened.Get(original)["Colors"] is JObject, "Public views cannot mutate stored data");
+    var returned = reopened.Get(other);
+    returned.RemoveAll();
+    Check(reopened.Get(other).Count == 3, "Returned snapshots are isolated");
+    reopened.Rename(other, "  renamed  ", Data("new"));
+    Check(reopened.ActiveName == "renamed", "Rename trims names and saves current changes");
+    Reject(() => reopened.Create("DEFAULT", Data("x"), Data("x")), "Duplicate names are rejected case-insensitively");
+    Reject(() => reopened.Rename(other, " ", Data("x")), "Empty name rejected");
+    Reject(() => reopened.Rename(other, new string('x', 65), Data("x")), "Long name rejected");
+    Reject(() => reopened.Rename(other, "a\nb", Data("x")), "Control characters rejected");
+    Reject(() => reopened.Switch("missing", Data("x")), "Missing profile rejected");
+    Reject(() => reopened.Delete(other, Data("x")), "Active profile cannot be deleted");
+    Check(reopened.ActiveName == "renamed" && reopened.Profiles.Count == 2, "Rejected operations leave state unchanged");
+    reopened.Delete(original, Data("still-active"));
+    Check(reopened.Profiles.Count == 1 && reopened.ActiveId == other, "Inactive deletion preserves selection");
+    var failedWriter = new ConfigurationProfiles(path, Data("unused"), (_, _) => throw new IOException("simulated full disk"));
+    Reject(() => failedWriter.SaveCurrent(Data("lost")), "Write failure surfaces");
+    Check(JToken.DeepEquals(failedWriter.ActiveData, reopened.ActiveData), "Write failure preserves snapshot");
+    Reject(() => failedWriter.Create("not-written", Data("x"), Data("x")), "Creation write failure surfaces");
+    Check(failedWriter.Profiles.Count == 1, "Failed creation does not change catalog");
+    string failurePath = Path.Combine(dir, "failure-switch.json");
+    var beforeFailure = new ConfigurationProfiles(failurePath, Data("outgoing"), Loader.WriteAllTextAtomic);
+    string failedTarget = beforeFailure.Create("target", Data("target"), Data("outgoing"));
+    var failedSwitch = new ConfigurationProfiles(failurePath, Data("unused"), (_, _) => throw new IOException("simulated full disk"));
+    string unchangedId = failedSwitch.ActiveId;
+    Reject(() => failedSwitch.Switch(failedTarget, Data("unsaved")), "Switch write failure surfaces");
+    Check(failedSwitch.ActiveId == unchangedId && failedSwitch.ActiveData["Settings"]["Value"].Value<string>() == "outgoing", "Failed switch does not select target or replace outgoing snapshot");
+    Check(new ConfigurationProfiles(failurePath, Data("unused"), Loader.WriteAllTextAtomic).ActiveId == unchangedId, "Failed switch leaves disk selection unchanged");
+    reopened.SaveCurrent(Data("latest"));
+    string goodPrimary = File.ReadAllText(path);
+    string goodBackup = File.ReadAllText(path + ".bak");
+    File.WriteAllText(path, "{broken");
+    var backup = new ConfigurationProfiles(path, Data("unused"), Loader.WriteAllTextAtomic);
+    Check(backup.ActiveData["Settings"]["Value"].Value<string>() == "still-active", "Malformed primary recovers backup");
+    File.WriteAllText(path, "null");
+    Check(new ConfigurationProfiles(path, Data("unused"), Loader.WriteAllTextAtomic).ActiveId == other, "Null root recovers backup");
+    var badSelection = JObject.Parse(goodPrimary);
+    badSelection["ActiveId"] = "missing";
+    File.WriteAllText(path, badSelection.ToString());
+    Check(new ConfigurationProfiles(path, Data("unused"), Loader.WriteAllTextAtomic).ActiveId == other, "Invalid selection recovers backup");
+    var semantic = JObject.Parse(goodPrimary);
+    semantic["Profiles"][0]["Data"]["Settings"]["Value"] = "invalid";
+    File.WriteAllText(path, semantic.ToString());
+    var validated = new ConfigurationProfiles(path, Data("unused"), Loader.WriteAllTextAtomic,
+        data => { if (data["Settings"]["Value"].Value<string>() == "invalid") throw new InvalidDataException("semantic error"); });
+    Check(validated.ActiveData["Settings"]["Value"].Value<string>() == "still-active", "Semantic decode failure recovers backup");
+    File.WriteAllText(path + ".bak", "{broken");
+    File.WriteAllText(path, "{broken");
+    Reject(() => new ConfigurationProfiles(path, Data("unused"), Loader.WriteAllTextAtomic), "Both corrupt files do not reset silently");
+    Check(File.ReadAllText(path) == "{broken", "Corrupt catalog is preserved for recovery");
+    string boundedPath = Path.Combine(dir, "bounded.json");
+    var bounded = new ConfigurationProfiles(boundedPath, Data("x"), Loader.WriteAllTextAtomic);
+    for (int i = 1; i < 32; i++) bounded.Create("Profile " + i, Data("x"), Data("x"));
+    Reject(() => bounded.Create("33rd", Data("x"), Data("x")), "Profile count bounded at 32");
+    Check(bounded.Profiles.Count == 32, "Count rejection keeps all existing profiles");
+    string traversalPath = Path.Combine(dir, "names.json");
+    var names = new ConfigurationProfiles(traversalPath, Data("x"), Loader.WriteAllTextAtomic);
+    names.Create("../../not-a-path", Data("x"), Data("x"));
+    Check(names.Profiles.Count == 2 && File.Exists(traversalPath), "Names are data, never filesystem paths");
+    Console.WriteLine($"Configuration profile checks: {checks} passed.");
+}
+finally { Directory.Delete(dir, recursive: true); }

@@ -134,12 +134,21 @@ public class ColorConfig
 
     public void Save()
     {
+        if (!Settings.SaveProfileFor(this)) return;
         try
         {
             SchemaVersion = 1;
             Loader.WriteAllTextAtomic(Path.Combine(Loader.ModPath, "colors.json"), JsonConvert.SerializeObject(this, Formatting.Indented));
         }
         catch (Exception e) { Loader.Warning($"Save colors failed: {e.Message}"); }
+    }
+
+    internal void Normalize()
+    {
+        EnsureSorted();
+        EnsureDefaults();
+        BackfillOriginals();
+        if (SchemaVersion < 1) { MigrateLegacyAlphaDefaults(); SchemaVersion = 1; }
     }
 
     void EnsureDefaults()
@@ -199,12 +208,11 @@ public class ColorConfig
         var jsonSettings = new JsonSerializerSettings { ObjectCreationHandling = ObjectCreationHandling.Replace };
         var cc = JsonConvert.DeserializeObject<ColorConfig>(File.ReadAllText(path), jsonSettings);
         if (cc == null) throw new InvalidDataException("colors.json is empty");
-        cc.EnsureSorted();
-        cc.EnsureDefaults();
-        cc.BackfillOriginals();
+        bool migrate = cc.SchemaVersion < 1;
+        cc.Normalize();
         // alpha==0 的兼容修复只针对没有 schema 的旧文件执行一次；迁移后
         // 用户明确设置的透明色会正常持久化。
-        if (cc.SchemaVersion < 1) { cc.MigrateLegacyAlphaDefaults(); cc.SchemaVersion = 1; cc.Save(); }
+        if (migrate) cc.Save();
         return cc;
     }
 }

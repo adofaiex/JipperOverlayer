@@ -84,6 +84,7 @@ internal static class Program
             fixture.ShowText();
             Check(fixture.Prompts == 2, "clearing sample restores the opening prompt");
             PatchScriptBudgetChecks.Run();
+            ProfileApplicationChecks.Run();
             Console.WriteLine("GameScriptPatchTest passed.");
         }
         finally { GameScriptPatches.Clear(); foreign.UnpatchAll(foreign.Id); }
@@ -313,7 +314,7 @@ namespace JipperOverlayer
         internal static readonly List<string> Warnings = new();
         internal static void Warning(string message) { Warnings.Add(message); Console.WriteLine(message); }
     }
-    internal static class Main
+    public static partial class Main
     {
         internal static void Warning(string message) => Loader.Warning(message);
     }

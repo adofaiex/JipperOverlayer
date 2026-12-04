@@ -255,6 +255,8 @@ public partial class Settings
         // GUI.changed 置真——不清零的话「有改动」会跨帧污染，RefreshVisibility
         // 在设置窗口每帧都跑，非游玩模式下的行位置跟着游戏态条件漂移。
         GUI.changed = false;
+        DrawProfilesSection();
+        GUI.changed = false;
         DrawGeneralSection();
         bool needsVisibilityRefresh = GUI.changed;
         DrawDisplaySection();
@@ -2789,8 +2791,14 @@ public partial class Settings
         return changed;
     }
 
-    public void OnSaveGUI() { Save(); Colors?.Save(); Labels?.Save(); }
-    public void Save() { SaveJson(); }
+    public void OnSaveGUI()
+    {
+        if (!SaveProfileFor(this)) return;
+        _writingProfileMirror = true;
+        try { SaveJson(); Colors?.Save(); Labels?.Save(); }
+        finally { _writingProfileMirror = false; }
+    }
+    public void Save() { if (SaveProfileFor(this)) SaveJson(); }
     public static Settings Load()
     {
         bool freshConfig = !File.Exists(SettingsPath())
@@ -2806,6 +2814,11 @@ public partial class Settings
             s.HideDebugText = s.RemoveNotRequireInAuto = s.RepositionAutoText = false;
             s.DetailedProgress = s.TimeDecimals = false;
         }
+        return PrepareLoaded(s, ColorConfig.Load(), LabelConfig.Load());
+    }
+
+    internal static Settings PrepareLoaded(Settings s, ColorConfig colors, LabelConfig labels, bool persistMigration = true)
+    {
         // 手改 Settings.json 的越界语言值会让 Tr.Get 每次 GUI 绘制越界崩溃，这里钳制。
         if (s.CurrentLanguage < Language.English || s.CurrentLanguage > Language.Chinese)
             s.CurrentLanguage = Language.English;
@@ -2827,10 +2840,10 @@ public partial class Settings
             s.ProgBarOffsetX = (s.ProgBarPX - 0.5f) * Sw;
             s.ProgBarOffsetY = (s.ProgBarPY - 1f) * Sh + 10f;
             s.ConfigVersion = 2;
-            s.Save();
+            if (persistMigration) s.Save();
         }
-        s.Colors = ColorConfig.Load();
-        s.Labels = LabelConfig.Load();
+        s.Colors = colors;
+        s.Labels = labels;
         // 唯一的显示顺序：原 GeneralDisplayOrder 并入（未启用扩展文本时，多余元素自然不显示）。
         // 统一剔除越界/重复项并补齐新增元素；否则重复 id 会重复占栈，负 id 会让 UI 越界。
         var oldExtendedOrder = s.ExtendedDisplayOrder;
@@ -2845,7 +2858,8 @@ public partial class Settings
         bool orderChanged = OrderDiffers(oldExtendedOrder, s.ExtendedDisplayOrder)
                          || OrderDiffers(oldBpmOrder, s.BpmLineOrder)
                          || OrderDiffers(oldAttemptOrder, s.AttemptLineOrder);
-        if (NormalizeLoadedValues(s) || orderChanged) s.Save();
+        bool valuesChanged = NormalizeLoadedValues(s);
+        if (persistMigration && (valuesChanged || orderChanged)) s.Save();
         return s;
     }
 
@@ -2879,8 +2893,15 @@ public partial class Settings
 
     private static Settings ReadJsonFile(string path)
     {
-        var json = File.ReadAllText(path);
-        var s = JsonConvert.DeserializeObject<Settings>(json);
+        return ReadJsonText(File.ReadAllText(path));
+    }
+
+    private static Settings ReadJsonText(string json, bool replaceCollections = false)
+    {
+        var s = JsonConvert.DeserializeObject<Settings>(json, new JsonSerializerSettings
+        {
+            ObjectCreationHandling = replaceCollections ? ObjectCreationHandling.Replace : ObjectCreationHandling.Auto,
+        });
         ApplyLegacyExtendedOverlayMigration(s, json);
         MigrateLegacyDisplayOrder(s, json);
         // 手改 JSON 可能留下 null 元素/负字号，统一回填后再交给渲染层。

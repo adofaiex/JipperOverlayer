@@ -8,6 +8,18 @@ An in-game overlay mod for **A Dance of Fire and Ice (ADOFAI)** that displays pr
 
 ## Features
 
+- **Configuration Profiles** — Create defaults, duplicate, rename, save and switch complete overlay setups (settings, colors, labels, templates, animations and custom rows). The settings panel's **Configuration profiles / 多配置** section saves outgoing edits before switching and restores the active profile on restart.
+
+### Configuration profiles
+
+Open **Configuration profiles / 多配置** in the mod settings. Enter a unique name to create a fresh default profile, duplicate the current setup, or rename it. New and duplicated profiles do not switch automatically: choose **Switch / 切换** beside the target. Save with **Save current / 保存当前配置**; switching also saves outgoing edits. To delete a profile, first switch away from it and enable the deletion confirmation.
+
+The existing setup is imported as `Default`. After profiles are saved, `Profiles.json` in the mod directory is authoritative, with an atomic `.bak` backup; `Settings.json`, `colors.json` and `labels.json` remain compatibility mirrors, not the files to edit for profile changes. Back up `Profiles.json` and its `.bak` together. An unreadable primary falls back to the backup; if both are invalid, the mod keeps those files and uses the legacy setup with profile operations disabled. Limits: 32 profiles, 64 characters per name, 16 MiB per catalog. Shared installed fonts, play-count records and approved game JS patches are not duplicated. Game JS patch drafts are part of each setup, but approval/activation remain global and switching never approves drafts.
+
+Profile persistence regression checks run with `dotnet run --project tools/ConfigurationProfilesTest -c Release`. Unity rendering and switching during actual play still require in-game acceptance.
+
+### Overlay features
+
 - **Real-time Overlay** — Progress, Accuracy, XAccuracy, Music/Map Time, Checkpoints, Best Record
 - **BPM Display** — Tile BPM, Current BPM, KPS, with pseudo-BPM detection
 - **Combo Counter** — Animated combo display with color gradients

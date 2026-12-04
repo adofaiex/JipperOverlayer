@@ -38,6 +38,8 @@ tools/GameScriptPatchTest/bin/
 tools/GameScriptPatchTest/obj/
 tools/BuiltinTemplateGeneratorTest/bin/
 tools/BuiltinTemplateGeneratorTest/obj/
+tools/ConfigurationProfilesTest/bin/
+tools/ConfigurationProfilesTest/obj/
 
 # ===== Local agent scratch / session logs =====
 .dsh-meow/

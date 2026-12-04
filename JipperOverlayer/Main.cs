@@ -7,7 +7,7 @@ using UnityEngine;
 
 namespace JipperOverlayer;
 
-public static class Main
+public static partial class Main
 {
     public static Harmony Harmony { get; private set; }
     public static Settings Settings { get; private set; }
@@ -22,13 +22,20 @@ public static class Main
     public static void Init(IModLoader loader)
     {
         Loader.Instance = loader;
-        Settings = Settings.Load();
+        Settings = Settings.LoadWithProfiles();
 
         loader.OnToggle += OnToggle;
         loader.OnGUI += () =>
         {
             if (Settings == null) return;
-            try { Settings.OnGUI(); }
+            try
+            {
+                // UMM may skip OnUpdate while disabled. A new Layout pass is also a
+                // safe boundary for queued operations, before any old Settings controls.
+                if (Event.current != null && Event.current.type == EventType.Layout)
+                    Settings.RunPendingProfileAction();
+                Settings.OnGUI();
+            }
             catch (Exception e)
             {
                 // UMM 捕获到 mod OnGUI 的异常后可能不再调用本回调（表现为设置窗整块灰板）。
@@ -220,6 +227,7 @@ public static class Main
 
     private static void OnUpdate(float deltaTime)
     {
+        Settings.RunPendingProfileAction();
         // The loader can deliver one or more update callbacks during the disable
         // transition. Do not let a stale HideTitle/FPS tick write game state after
         // Main.Disable has reset it.

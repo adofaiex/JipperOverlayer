@@ -42,6 +42,9 @@ jobs:
       - name: Run font ownership and deferred-destruction regression tests
         run: dotnet run --project tools/FontLifecycleTest/FontLifecycleTest.csproj -c Release
 
+      - name: Run configuration profile persistence regression tests
+        run: dotnet run --project tools/ConfigurationProfilesTest/ConfigurationProfilesTest.csproj -c Release
+
       - name: Verify built JS tag runtime allocation guards
         shell: pwsh
         run: ./tools/TemplateEngineTest/VerifyBuiltScriptRuntime.ps1

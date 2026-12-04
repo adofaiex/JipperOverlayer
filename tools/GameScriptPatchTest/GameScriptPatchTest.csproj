@@ -7,6 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../JipperOverlayer/Overlayer/Scripting/*.cs" />
+    <Compile Include="../../JipperOverlayer/Main.Profiles.cs" />
+    <Compile Include="../../JipperOverlayer/Settings.GameScriptSession.cs" />
     <Reference Include="0Harmony"><HintPath>../../Libs/0Harmony.dll</HintPath></Reference>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
     <PackageReference Include="Jint" Version="[4.18.0]" />

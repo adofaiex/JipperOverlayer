@@ -107,6 +107,7 @@ public class LabelConfig
 
     public void Save()
     {
+        if (!Settings.SaveProfileFor(this)) return;
         try { Loader.WriteAllTextAtomic(Path.Combine(Loader.ModPath, "labels.json"), JsonConvert.SerializeObject(this, Formatting.Indented)); }
         catch (Exception e) { Loader.Warning($"Save labels failed: {e.Message}"); }
     }
