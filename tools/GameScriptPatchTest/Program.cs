@@ -83,6 +83,7 @@ internal static class Program
             GameScriptPatches.Clear();
             fixture.ShowText();
             Check(fixture.Prompts == 2, "clearing sample restores the opening prompt");
+            PatchScriptBudgetChecks.Run();
             Console.WriteLine("GameScriptPatchTest passed.");
         }
         finally { GameScriptPatches.Clear(); foreign.UnpatchAll(foreign.Id); }

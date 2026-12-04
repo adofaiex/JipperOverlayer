@@ -6,6 +6,7 @@
     <Nullable>disable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../JipperOverlayer/SettingsJsonLoader.cs" />
     <Compile Include="../../JipperOverlayer/Overlayer/Tags/TemplateEngine.cs;../../JipperOverlayer/Overlayer/Tags/TemplateNodes.cs;../../JipperOverlayer/Overlayer/Tags/TagArgParser.cs;../../JipperOverlayer/Overlayer/Tags/TagAttribute.cs;../../JipperOverlayer/Overlayer/Tags/TagManager.cs;../../JipperOverlayer/Overlayer/Settings/CustomTagDef.cs;../../JipperOverlayer/Overlayer/Tags/ScriptTagRuntime*.cs;../../JipperOverlayer/Overlayer/CjkGlyphCalibration.cs;../../JipperOverlayer/Overlayer/Animation/TextAnimationGraph.cs;../../JipperOverlayer/Overlayer/Animation/TextAnimationProgram.cs;../../JipperOverlayer/Overlayer/Animation/TextAnimationPlayer.cs;../../JipperOverlayer/Overlayer/Animation/TextAnimationWire.cs" />
     <Compile Include="../../JipperOverlayer/Overlayer/Scripting/PatchTagValues.cs;../../JipperOverlayer/Overlayer/Scripting/GameScriptPatch.cs" />
     <Compile Include="../../JipperOverlayer/Overlayer/Tags/TagExpressionBuilder.cs" />

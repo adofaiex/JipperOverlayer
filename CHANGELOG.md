@@ -38,6 +38,11 @@
 
 ### Bug Fixes
 
+- **Text animations survive tag-definition changes**: rebuilding runtime tracks after editing custom tags also restarts OnBind tracks instead of leaving them permanently stopped.
+- **Settings backup recovery accepts a damaged JSON root**: a JSON `null` root now follows the same `.bak` recovery path as malformed settings instead of silently discarding the backup.
+- **Font resource ownership and rescans**: release generated fonts and their resources without destroying borrowed game fonts. Keep the CJK fallback and its atlas alive across rescans so existing Chinese text can still render; release them on unload. Exclude the embedded source and pending-destruction sources from font discovery, and do not bake glyphs into a borrowed default fallback.
+- **Local patch-script budget starts at script execution**: host API binding no longer consumes the script's time/allocation allowance. The execution, statement, API-call and memory limits remain unchanged.
+
 - **JS tag native expansion guards**: joins, padding, string/raw concatenation, replacements and JSON now use bounded buffers or reserve space before native expansion. Deferred string coercion and JSON property snapshots reserve before materialization, and implicit `match`/`search`/`matchAll` patterns validate before construction. Regex work is restricted to the documented bounded subset; single-letter named captures remain supported. Added source-linked allocation/ordering/compatibility regressions and a built-main-DLL allocation check in CI. Unity/Mono game acceptance remains separate from .NET-host results.
 
 - **Checkpoint-resume XAccuracy**: rebuild the displayed native XAccuracy from the restored hit-margin counts and the game's own weight table, so a Continue save cannot display Infinity or converge over later hits because a derived hit counter was not restored. The game's checkpoint penalty is retained outside the editor.

@@ -50,6 +50,7 @@ internal static class TextAnimationTriggerChecks
             Scenario("resolved text and source edits", SourceChanges);
             Scenario("graph and registry revisions", RevisionChanges);
             Scenario("player rebinding", PlayerRebinding);
+            Scenario("OnBind after tag registry changes", OnBindAfterTagRegistryChange);
             Scenario("unbind and clear reset observations", ResetBindings);
         }
         finally
@@ -406,6 +407,20 @@ internal static class TextAnimationTriggerChecks
         Values[1] = 10;
         sample.Tick(.2f);
         Check(sample.X == 8, "the rebound player still reacts to later changes");
+    }
+
+    private static void OnBindAfterTagRegistryChange()
+    {
+        Time.realtimeSinceStartup = 0;
+        using var sample = new Sample("AnimationAlias", TextAnimationTrigger.OnBind);
+        sample.Tick(.25f);
+        Check(sample.X > 0 && sample.X < 8, "OnBind track starts and advances before a tag registry change");
+
+        TagManager.SetCustomTags(new[] { new CustomTagDef { Name = "AnimationAlias", Template = "{AnimationLive}" } });
+        sample.Tick(.5f);
+        Check(sample.X == 8, "OnBind track restarts when a tag registry change resets its runtime state");
+        sample.Tick(.75f);
+        Check(sample.X > 0 && sample.X < 8, "restarted OnBind track continues to advance");
     }
 
     private sealed class Sample : IDisposable

@@ -67,7 +67,8 @@ internal sealed class TextAnimationPlayer
     {
         int revision = graph?.Revision ?? -1;
         bool graphChanged = !ReferenceEquals(b.Graph, graph) || b.Revision != revision;
-        if (graphChanged || sourceChanged || b.DefinitionRevision != TagManager.DefinitionRevision)
+        bool definitionsChanged = b.DefinitionRevision != TagManager.DefinitionRevision;
+        if (graphChanged || sourceChanged || definitionsChanged)
         {
             ResetObservations(b);
             Restore(b);
@@ -81,7 +82,7 @@ internal sealed class TextAnimationPlayer
             if (b.States != null) for (int i = 0; i < b.States.Length; i++)
             {
                 b.States[i] = new TrackState();
-                if ((graphChanged || sourceChanged) && b.Program.Tracks[i].Trigger.Trigger == TextAnimationTrigger.OnBind)
+                if ((graphChanged || sourceChanged || definitionsChanged) && b.Program.Tracks[i].Trigger.Trigger == TextAnimationTrigger.OnBind)
                     b.States[i].Started = Time.realtimeSinceStartup;
             }
         }

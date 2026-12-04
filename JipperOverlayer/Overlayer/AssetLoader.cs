@@ -34,6 +34,10 @@ public class AssetLoader
     const string FontFileName = "MAPLESTORY_OTF_BOLD.OTF";
 
     public static TMP_FontAsset FontAsset;
+    private static Font _fontSource;
+    private static bool _ownsFontAsset;
+    internal static Font SourceFont => _fontSource;
+    internal static bool OwnsFontAsset => _ownsFontAsset;
 
     /// <summary>内嵌进度条圆角精灵的原始 RGBA 资源名（与 csproj 的 LogicalName 一致）。
     /// / Resource name of the embedded progress-bar corner sprite's raw RGBA
@@ -75,17 +79,30 @@ public class AssetLoader
 
         if (File.Exists(fontPath))
         {
+            Font font = null;
             try
             {
+                _ownsFontAsset = false;
                 // new Font(path) 是唯一能从磁盘 OTF 建出动态字体的公开途径，
                 // 因此内嵌资源仍要落盘一次（已存在则不覆盖，用户替换优先）。
                 // / new Font(path) is the only public way to build a dynamic font from a
                 // disk OTF, so the embedded asset still lands on disk once — existing
                 // files are never overwritten, so user replacements win.
-                var font = new Font(fontPath);
-                if (font != null) FontAsset = TMP_FontAsset.CreateFontAsset(font);
+                font = new Font(fontPath);
+                if (font != null)
+                {
+                    var asset = TMP_FontAsset.CreateFontAsset(font);
+                    if (asset != null)
+                    {
+                        _fontSource = font;
+                        FontAsset = asset;
+                        _ownsFontAsset = true;
+                        font = null;
+                    }
+                }
             }
             catch (Exception e) { Loader.Warning($"AssetLoader: font load failed: {e.Message}"); }
+            finally { FontManager.RetireSourceFont(font); }
         }
         else
         {
@@ -143,6 +160,7 @@ public class AssetLoader
 
     static void CreateFallbackFont()
     {
+        _ownsFontAsset = false;
         try { FontAsset = RDConstants.data.chineseFontTMPro; }
         catch { FontAsset = null; }
         Loader.Log($"AssetLoader: using fallback font: {FontAsset?.name}");
@@ -150,12 +168,12 @@ public class AssetLoader
 
     public static void Unload()
     {
-        try
-        {
-            if (FontAsset != null && FontAsset != RDConstants.data.chineseFontTMPro)
-                FontAsset = null;
-        }
-        catch { FontAsset = null; }
+        var ownedAsset = _ownsFontAsset ? FontAsset : null;
+        FontAsset = null;
+        _ownsFontAsset = false;
+        if (ownedAsset != null) FontManager.DestroyOwnedFontAsset(ownedAsset);
+        FontManager.RetireSourceFont(_fontSource);
+        _fontSource = null;
     }
 
     // ===== 进度条：原 prefab 的等价代码构建 =====

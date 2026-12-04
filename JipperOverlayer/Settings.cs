@@ -2873,18 +2873,8 @@ public partial class Settings
     private static Settings LoadJson()
     {
         string path = SettingsPath();
-        if (File.Exists(path))
-        {
-            try { return ReadJsonFile(path); }
-            catch (Exception e) { Loader.Warning($"Failed to load Settings.json: {e.Message}"); }
-        }
-        string backup = path + ".bak";
-        if (File.Exists(backup))
-        {
-            try { return ReadJsonFile(backup); }
-            catch (Exception e) { Loader.Warning($"Failed to load Settings.json backup: {e.Message}"); }
-        }
-        return null;
+        return SettingsJsonLoader.Load(path, ReadJsonFile, (file, error) =>
+            Loader.Warning($"Failed to load {(file == path ? "Settings.json" : "Settings.json backup")}: {error.Message}"));
     }
 
     private static Settings ReadJsonFile(string path)
