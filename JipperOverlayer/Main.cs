@@ -158,6 +158,7 @@ public static class Main
 
         try { PlayCount.Dispose(); } catch (Exception e) { Error($"Play data cleanup failed: {e.Message}"); }
         try { XPerfectIntegration.ResetForModDisable(); } catch (Exception e) { Error($"XPerfect cleanup failed: {e.Message}"); }
+        try { FontManager.Unload(); } catch (Exception e) { Error($"Font cleanup failed: {e.Message}"); }
         try { AssetLoader.Unload(); } catch (Exception e) { Error($"Asset cleanup failed: {e.Message}"); }
         try { PatchManager.UnpatchAll(); } catch (Exception e) { Error($"Patch cleanup failed: {e.Message}"); }
     }

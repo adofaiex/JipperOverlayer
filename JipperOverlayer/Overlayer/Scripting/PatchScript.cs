@@ -45,8 +45,8 @@ internal sealed class PatchScript
         });
 
         var calls = 0;
-        var started = Stopwatch.GetTimestamp();
-        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        long started = 0;
+        long allocated = 0;
         void CheckBudget()
         {
             if (Stopwatch.GetTimestamp() - started > (long)(limit.TotalSeconds * Stopwatch.Frequency))
@@ -79,6 +79,10 @@ internal sealed class PatchScript
             Bind("getResult", 0, 0, _ => invocation.GetResult());
             Bind("setResult", 1, 1, a => { invocation.SetResult(a[0]); return JsValue.Undefined; });
         }
+        // Host API registration is engine setup, not user-script work. Start both budgets
+        // only after every binding is installed so cold CLR/Jint setup cannot consume them.
+        started = Stopwatch.GetTimestamp();
+        allocated = GC.GetAllocatedBytesForCurrentThread();
         engine.Evaluate(in _body);
         CheckBudget();
     }

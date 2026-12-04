@@ -40,6 +40,8 @@ JS tag safety limits: 4,096 source/result characters, 4,096 array-like entries, 
 
 To check the built main DLL and its embedded runtime from a fresh PowerShell process after building Release: `pwsh -NoProfile -File tools/TemplateEngineTest/VerifyBuiltScriptRuntime.ps1`. The source-linked budget, ordering and compatibility regressions run with `dotnet run --project tools/TemplateEngineTest -c Release`.
 
+Font ownership, repeated scans, failed loads and deferred destruction are checked with `dotnet run --project tools/FontLifecycleTest -c Release`. This test links the production font manager and asset loader but uses Unity/TMP boundary stubs; it does not measure resources in a running game.
+
 ### Text mesh animation graphs
 
 Add a Custom Text Line, for example `Combo <anim=count>{Combo}</anim>`, then create a graph for that row in **Text animation nodes**. Add **Trigger → Tween → Output**; click an output port then an input port to connect them. Choose **Condition**, tag `Combo`, comparison `GreaterOrEqual`, and value `100`; set the tween to **Scale**, `1.4 → 1` in `0.3` seconds, and set the Output span to `count`. The number animates without reflowing adjacent text. An empty output span targets the whole row. Delay and branching allow sequential and parallel clips. Preview can play the enabled graph on the visible row; use the loader’s save action to persist the graph.

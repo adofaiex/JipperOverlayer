@@ -30,32 +30,53 @@ public static class FontManager
     static TMP_FontAsset _cjkScaled;
     static CjkGlyphCalibration _cjkCalibration;
     static bool _cjkCalibrationWarning;
+    static readonly List<TMP_FontAsset> _generatedAssets = new();
+    static readonly List<Font> _customSourceFonts = new();
+    static readonly List<WeakReference<Font>> _retiredSourceFonts = new();
 
     public static void ScanFonts()
     {
+        ReleaseScannedAssets();
         FontList = [];
+        var excludedSources = new HashSet<Font>();
+        if (AssetLoader.SourceFont != null) excludedSources.Add(AssetLoader.SourceFont);
+        for (int i = _retiredSourceFonts.Count - 1; i >= 0; i--)
+        {
+            if (!_retiredSourceFonts[i].TryGetTarget(out var retired) || retired == null)
+                _retiredSourceFonts.RemoveAt(i);
+            else excludedSources.Add(retired);
+        }
 
         // 1. 内嵌默认字体 / Embedded default font
         if (AssetLoader.FontAsset != null)
-            FontList.Add(new FontEntry { name = "Default Font", font = AssetLoader.FontAsset, sourceFontName = "Default Font" });
+            FontList.Add(new FontEntry { name = "Default Font", font = AssetLoader.FontAsset, sourceFontName = "Default Font", Owned = AssetLoader.OwnsFontAsset });
 
         // 2. Game Font objects — convert to TMP (skips fonts with path-like names from other mods)
         var allFonts = Resources.FindObjectsOfTypeAll<Font>();
         foreach (var f in allFonts)
         {
-            if (f == null || string.IsNullOrEmpty(f.name)) continue;
+            if (f == null || excludedSources.Contains(f) || string.IsNullOrEmpty(f.name)) continue;
             if (f.name.Contains("\\") || f.name.Contains("/")) continue;
             bool exists = false;
             foreach (var e in FontList)
                 if (e.sourceFontName == f.name) { exists = true; break; }
             if (exists) continue;
+            TMP_FontAsset tmpFont = null;
             try
             {
-                var tmpFont = TMP_FontAsset.CreateFontAsset(f);
+                tmpFont = TMP_FontAsset.CreateFontAsset(f);
                 if (tmpFont != null)
+                {
+                    _generatedAssets.Add(tmpFont);
                     FontList.Add(new FontEntry { name = f.name, font = tmpFont, sourceFontName = f.name });
+                    tmpFont = null;
+                }
             }
             catch (Exception e) { Loader.Warning($"FontManager: Skip game font '{f.name}': {e.Message}"); }
+            finally
+            {
+                if (tmpFont != null) DestroyOwnedFontAsset(tmpFont);
+            }
         }
 
         // 3. Custom fonts from CustomFonts directory
@@ -95,6 +116,7 @@ public static class FontManager
                 {
                     // Instantiate copies the serialized glyph data, but textures/material are Unity
                     // object references. Give the dynamic fallback its own atlas before adding glyphs.
+                    // Keep it across rescans: existing text meshes can still reference its atlas.
                     _cjkScaled ??= CreateOwnedCjkFallback(cjk);
                     fallback = _cjkScaled;
                 }
@@ -152,6 +174,79 @@ public static class FontManager
             UnityEngine.Object.Destroy(clone);
             throw;
         }
+    }
+
+    internal static void Unload()
+    {
+        var fallback = _cjkScaled;
+        if (fallback != null)
+        {
+            RestoreSharedFallback(AssetLoader.FontAsset, fallback);
+            if (FontList != null)
+                foreach (var entry in FontList) RemoveFallback(entry?.font, fallback);
+            DestroyOwnedFontAsset(fallback);
+        }
+        _cjkScaled = null;
+        _cjkCalibration = null;
+        _cjkCalibrationWarning = false;
+
+        ReleaseScannedAssets();
+        FontList = null;
+        FontNames = null;
+    }
+
+    private static void ReleaseScannedAssets()
+    {
+        foreach (var asset in _generatedAssets) DestroyOwnedFontAsset(asset);
+        _generatedAssets.Clear();
+        foreach (var font in _customSourceFonts)
+            RetireSourceFont(font);
+        _customSourceFonts.Clear();
+    }
+
+    private static void RemoveFallback(TMP_FontAsset owner, TMP_FontAsset fallback)
+    {
+        try { owner?.fallbackFontAssetTable?.Remove(fallback); }
+        catch (Exception e) { Loader.Warning($"FontManager: fallback detach failed: {e.Message}"); }
+    }
+
+    private static void RestoreSharedFallback(TMP_FontAsset owner, TMP_FontAsset fallback)
+    {
+        if (owner?.fallbackFontAssetTable == null) return;
+        try
+        {
+            int index = owner.fallbackFontAssetTable.IndexOf(fallback);
+            if (index < 0) return;
+            TMP_FontAsset shared = null;
+            try { shared = RDConstants.data.chineseFontTMPro; } catch { }
+            if (shared != null) owner.fallbackFontAssetTable[index] = shared;
+            else owner.fallbackFontAssetTable.RemoveAt(index);
+        }
+        catch (Exception e) { Loader.Warning($"FontManager: fallback restore failed: {e.Message}"); }
+    }
+
+    internal static void DestroyOwnedFontAsset(TMP_FontAsset asset)
+    {
+        if (asset == null) return;
+        try { if (asset.material != null) UnityEngine.Object.Destroy(asset.material); }
+        catch (Exception e) { Loader.Warning($"FontManager: material cleanup failed: {e.Message}"); }
+        try
+        {
+            if (asset.atlasTextures != null)
+                foreach (var texture in asset.atlasTextures)
+                    if (texture != null) UnityEngine.Object.Destroy(texture);
+        }
+        catch (Exception e) { Loader.Warning($"FontManager: atlas cleanup failed: {e.Message}"); }
+        UnityEngine.Object.Destroy(asset);
+    }
+
+    internal static void RetireSourceFont(Font font)
+    {
+        if (font == null) return;
+        // Unity Destroy is deferred. Keep a weak exclusion until it takes effect, otherwise
+        // a scan in the same frame can publish a TMP asset backed by a dying source Font.
+        _retiredSourceFonts.Add(new WeakReference<Font>(font));
+        UnityEngine.Object.Destroy(font);
     }
 
     /// <summary>Use the same ink-height factor for startup and runtime glyphs. The face metrics
@@ -277,6 +372,8 @@ public static class FontManager
     {
         foreach (var file in Directory.GetFiles(dir, pattern, SearchOption.TopDirectoryOnly))
         {
+            Font font = null;
+            TMP_FontAsset tmpFont = null;
             try
             {
                 string fileName = Path.GetFileNameWithoutExtension(file);
@@ -291,11 +388,15 @@ public static class FontManager
                     continue;
                 }
 
-                Font font = new Font(file);
-                TMP_FontAsset tmpFont = TMP_FontAsset.CreateFontAsset(font);
+                font = new Font(file);
+                tmpFont = TMP_FontAsset.CreateFontAsset(font);
                 if (tmpFont != null)
                 {
+                    _generatedAssets.Add(tmpFont);
+                    _customSourceFonts.Add(font);
                     FontList.Add(new FontEntry { name = entryName, font = tmpFont, sourceFontName = fileName });
+                    font = null;
+                    tmpFont = null;
                     Loader.Log($"FontManager: Loaded custom font '{fileName}'");
                 }
                 else
@@ -304,6 +405,11 @@ public static class FontManager
                 }
             }
             catch (Exception e) { Loader.Warning($"FontManager: Skip {Path.GetFileName(file)}: {e.Message}"); }
+            finally
+            {
+                if (tmpFont != null) DestroyOwnedFontAsset(tmpFont);
+                RetireSourceFont(font);
+            }
         }
     }
 

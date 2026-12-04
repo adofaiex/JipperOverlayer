@@ -231,6 +231,7 @@ internal static class Program
         RegressionChecks.Run();
         NativeXAccuracyChecks.Run();
         XScoreChecks.Run();
+        SettingsJsonLoaderChecks.Run();
         Console.WriteLine("=== PASS " + pass + " / FAIL " + fail);
         Environment.Exit(fail == 0 ? 0 : 1);
     }
