@@ -15,6 +15,7 @@ internal static class RegressionChecks
         CheckBpmCache();
         CheckComboFloors();
         CheckGroupedRows();
+        CheckJudgementStack();
         Console.WriteLine($"Review regression checks: {_checks} passed");
     }
 
@@ -103,6 +104,60 @@ internal static class RegressionChecks
         Check(GameTags.MaxPossibleCombo() == 7, "no completed floor is counted again");
         GameRefs.LevelMaker = null;
         Check(GameTags.MaxPossibleCombo() == 7, "missing map preserves the current streak without future hits");
+    }
+
+    private static void CheckJudgementStack()
+    {
+        const float lowerAnchorY = 5f;
+        const float judgeHeight = 30f;
+        const float normalScale = 1f;
+        var fixedRow = new CustomTextLine { AutoHeight = false, Height = 25f };
+        var multiline = new CustomTextLine { AutoHeight = true };
+
+        float initialBelow = CustomTextLayout.JudgementStart(false, judgeHeight);
+        bool growsUp = CustomTextLayout.JudgementMayGrowUp(false, false)
+            && CustomTextLayout.JudgementRowFallsBelow(lowerAnchorY, normalScale, initialBelow);
+        float cursor = CustomTextLayout.JudgementStart(growsUp, judgeHeight);
+        float first = CustomTextLayout.PlaceJudgementRow(ref cursor, growsUp, CustomTextLayout.Advance(fixedRow, 0), 0);
+        float second = CustomTextLayout.PlaceJudgementRow(ref cursor, growsUp, CustomTextLayout.Advance(multiline, 70), 0);
+        float third = CustomTextLayout.PlaceJudgementRow(ref cursor, growsUp, CustomTextLayout.Advance(fixedRow, 0), 0);
+        Check(growsUp && lowerAnchorY + first * normalScale > 0 && first > judgeHeight,
+            "a 25-unit solo row at the lower judgement anchor stays on the canvas above the bar");
+        Check(second >= first + fixedRow.Height + 4f && third == second + 74f,
+            "the upward stack leaves room for fixed and multiline rows");
+        float next = cursor;
+        float offset = CustomTextLayout.PlaceJudgementRow(ref cursor, growsUp, 35, -8);
+        Check(offset == next - 8 && cursor == next + 35, "explicit row offsets are preserved without moving following rows");
+
+        Check(!CustomTextLayout.JudgementMayGrowUp(false, true),
+            "upper judgement retains the existing downward stack");
+        Check(!CustomTextLayout.JudgementMayGrowUp(true, false),
+            "co-op layout stays unchanged even when its last player is near the bottom");
+        Check(!CustomTextLayout.JudgementRowFallsBelow(lowerAnchorY + 45f, normalScale, initialBelow),
+            "a custom group offset that provides room below keeps the original direction");
+        Check(!CustomTextLayout.JudgementRowFallsBelow(lowerAnchorY, 0.125f, initialBelow),
+            "room below accounts for a smaller group scale");
+        Check(CustomTextLayout.JudgementRowFallsBelow(lowerAnchorY + 45f, 2f, initialBelow),
+            "room below accounts for a larger group scale");
+        cursor = CustomTextLayout.JudgementStart(false, judgeHeight);
+        Check(CustomTextLayout.PlaceJudgementRow(ref cursor, false, 35f, 0f) == -35f && cursor == -70f,
+            "downward positions and spacing remain unchanged");
+
+        Check(!CustomTextLayout.JudgementRowFallsBelow(40f, normalScale, initialBelow)
+            && CustomTextLayout.JudgementRowFallsBelow(40f, normalScale, cursor),
+            "a second row can need the upper fallback even when the first row fits below");
+
+        float occupied = CustomTextLayout.JudgementOccupiedTop(judgeHeight, 30f, 60f, true);
+        Check(CustomTextLayout.JudgementStart(true, occupied) == 65f,
+            "the upward stack clears the adjacent hit-offset readout");
+        Check(CustomTextLayout.JudgementOccupiedTop(judgeHeight, 30f, 60f, false) == judgeHeight,
+            "a hit-offset readout in a different column does not shift the stack");
+        bool shiftedOverlap = CustomTextLayout.JudgementSharesColumn(160f, 456f, 160f, 300f);
+        Check(CustomTextLayout.JudgementStart(true,
+                CustomTextLayout.JudgementOccupiedTop(judgeHeight, 30f, 60f, shiftedOverlap)) == 65f,
+            "matching right offsets still keep the row clear of the hit-offset readout");
+        Check(!CustomTextLayout.JudgementSharesColumn(-250f, 200f, 160f, 300f),
+            "a row offset away from the hit-offset readout can keep its normal position");
     }
 
     private static void CheckGroupedRows()

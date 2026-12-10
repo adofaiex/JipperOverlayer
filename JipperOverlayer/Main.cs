@@ -105,22 +105,9 @@ public static partial class Main
             CreateOverlay();
             PatchManager.ApplyAll();
             Settings.RestoreGameScripts();
-            // 先挂补丁再首次 Show，确保局内启用时首个精度/判定/进度事件不会因
-            // activeSelf 尚未切换或补丁尚未注册而丢失。StartTile 必须是当前 seqID，
-            // 不能把局内重新启用误当成从第 0 格开始的新尝试。
-            if (GameRefs.IsGameReady && GameRefs.LevelMaker != null)
-            {
-                if (GameRefs.IsPaused)
-                {
-                    _overlay.Show(GameRefs.CurrentSeqID, suppressNativeUI: true);
-                    if (_overlay.Canvas) _overlay.Canvas.enabled = false;
-                }
-                else
-                    _overlay.Show(GameRefs.CurrentSeqID);
-                // 标记为主动首显：随后游戏若对同一格补发 scnGame.Play，只去重这一次，
-                // 不会把新一局（死亡/手动重试）的 Show 吞掉。
-                _overlay.MarkShownByEnable();
-            }
+            // 先挂补丁再显示画布。启用只接入当前局，真正的开局由游戏回调计数。
+            if (GameRefs.LevelMaker != null)
+                AttachOverlayToCurrentRun();
 
             SceneManager.sceneUnloaded += OnSceneUnloaded;
             _enableRetryAfter = DateTime.MinValue;
@@ -198,21 +185,16 @@ public static partial class Main
         _overlay = null;
         Overlay.Instance = null;
         CreateOverlay();
-        if (!GameRefs.IsGameReady)
-            return;
-        if (_overlay == null || _overlay.GameObject.activeSelf) return;
+        AttachOverlayToCurrentRun();
+    }
 
-        if (GameRefs.IsPaused)
-        {
-            _overlay.Show(GameRefs.CurrentSeqID, suppressNativeUI: true);
-            if (_overlay.Canvas)
-                _overlay.Canvas.enabled = false;
-        }
-        else
-        {
-            _overlay.Show(GameRefs.CurrentSeqID);
-        }
-        _overlay.MarkShownByEnable();
+    private static void AttachOverlayToCurrentRun()
+    {
+        if (!GameRefs.IsGameReady || _overlay == null || _overlay.GameObject.activeSelf) return;
+        bool paused = GameRefs.IsPaused;
+        _overlay.AttachToRun(GameRefs.CurrentSeqID, suppressNativeUI: paused);
+        if (paused && _overlay.Canvas)
+            _overlay.Canvas.enabled = false;
     }
 
     private static void OnSceneUnloaded(Scene _)

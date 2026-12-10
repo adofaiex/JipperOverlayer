@@ -21,6 +21,7 @@ public static class GameRefs
     private static Func<scrController> _getControllerInstance;
     private static Func<scrController, bool> _getIsPaused;
     private static Func<scrController, int> _getCurrentSeqID;
+    private static Func<scrController, int> _getWaitForStartCount;
     private static Func<scrController, scrFloor> _getCurrentFloor;
     private static Func<scrController, scrFloor> _getFirstFloor;
     private static Func<scrController, bool> _getIsNoFail;
@@ -62,6 +63,7 @@ public static class GameRefs
         // 所以这些类型都已对着 Libs 与 .dsh-meow/r148 两个基线反编译核对过。
         _getIsPaused = TryMemberGetter<scrController, bool>("paused");
         _getCurrentSeqID = TryMemberGetter<scrController, int>("currentSeqID");
+        _getWaitForStartCount = TryMemberGetter<scrController, int>("waitForStartCoCallCount");
         _getCurrentFloor = TryMemberGetter<scrController, scrFloor>("currFloor");
         _getFirstFloor = TryMemberGetter<scrController, scrFloor>("firstFloor");
         _getIsNoFail = TryMemberGetter<scrController, bool>("noFail");
@@ -167,6 +169,7 @@ public static class GameRefs
     public static scrController ControllerInstance => _getControllerInstance?.Invoke();
     public static bool IsPaused => _getIsPaused?.Invoke(Controller) ?? false;
     public static int CurrentSeqID => _getCurrentSeqID?.Invoke(ControllerInstance) ?? 0;
+    internal static int? WaitForStartCount => _getWaitForStartCount?.Invoke(ControllerInstance);
     public static scrFloor CurrentFloor => _getCurrentFloor?.Invoke(ControllerInstance);
     public static scrFloor FirstFloor => _getFirstFloor?.Invoke(ControllerInstance);
     public static bool IsNoFail => _getIsNoFail?.Invoke(ControllerInstance) ?? false;

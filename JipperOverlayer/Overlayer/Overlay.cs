@@ -13,7 +13,7 @@ using Object = UnityEngine.Object;
 
 namespace JipperOverlayer.Overlayer;
 
-public class Overlay
+public partial class Overlay
 {
     public static Overlay Instance;
     public IOverlayTextManager OverlayTextManager;
@@ -69,14 +69,6 @@ public class Overlay
     /// <summary>本次尝试内的最大连击（UpdateCombo 逐次记录峰值，Show 时清零）。</summary>
     internal int MaxCombo;
     public int NoCheckStartTile;
-    // 首次启用时 Main 可能在 scnGame.Play 之前主动 Show；随后 Play 又会
-    // 触发同一 floor。记录本次显示身份，吞掉完全重复的 Show，避免重复计一次尝试。
-    private int _lastShownSeqID = -1;
-    private int _lastShownCheckpoints = -1;
-    private int _lastShownPlayers = -1;
-    // 只有「手动/启用时的主动 Show」（Main.Enable、RecreateOverlay）才允许被后续
-    // 同格 scnGame.Play 去重；游戏自己触发的 Show 永远是新的一局，不能吞掉。
-    private bool _shownByEnable;
     public int[] Checkpoints;
     internal bool CheckpointsResolved;
     internal float LastTileBpm = -1;
@@ -1126,7 +1118,7 @@ public class Overlay
         // must move following rows without replaying SetupLocation's game-statistics side effects.
         ExtendedOverlay?.LayoutCustomTexts();
         // BPM/判定/连击三组的行：组内文本高度会变（BPM 换行、连击数字弹跳），
-        // 每次刷新顺手归位，保证它们始终贴在该组最后一行下面。
+        // 每次刷新顺手归位，保证它们始终贴在该组旁边。
         LayoutGroupedCustomRows();
     }
 
@@ -1139,11 +1131,13 @@ public class Overlay
         _ => null,
     };
 
-    private Transform JudgeGroupTransform()
+    private RectTransform JudgeGroupTransform() => JudgeGroupTransform(VersionSafe.IsCoopMode());
+
+    private RectTransform JudgeGroupTransform(bool coop)
     {
-        int count = VersionSafe.IsCoopMode() ? Math.Min(VersionSafe.GetPlayerCount(), 4) : 1;
+        int count = coop ? Math.Min(VersionSafe.GetPlayerCount(), 4) : 1;
         for (int i = Mathf.Clamp(count, 1, 4) - 1; i >= 0; i--)
-            if (_judgementObjects[i]) return _judgementObjects[i].transform;
+            if (_judgementObjects[i]) return (RectTransform)_judgementObjects[i].transform;
         return null;
     }
 
@@ -1158,18 +1152,22 @@ public class Overlay
         return anchorY - Mathf.Max(ComboText.preferredHeight, ComboText.fontSize) * 0.5f;
     }
 
-    /// <summary>把挂在 BPM / 判定 / 连击 三组下的自定义行，按 35px 步进排到该组最后一行下面。
-    /// 行是分组的子节点，所以这里只算本地坐标；分组显隐会连带行（关掉 BPM 显示时，
-    /// 挂在 BPM 下的行也一起隐藏，语义上它们属于那一块）。</summary>
+    /// <summary>在各组旁边排自定义行；单人判定贴近屏幕底边时改向上排。
+    /// 行保持为分组子节点，跟随分组的位置、缩放和显隐。</summary>
     internal void LayoutGroupedCustomRows()
     {
-        var lines = Main.Settings?.CustomTexts;
-        if (lines == null) return;
-        // 每组一个游标：首行按 35px 起排，之后按上一行的实际高度往下走
-        // （单行仍是 35，多行/大字号行不会压到下一行）。
-        float bpmY = -BpmTextHeight() - 35f;
-        float judgeY = -35f;
-        float comboY = ComboTextBottom() - 35f;
+        var settings = Main.Settings;
+        var lines = settings?.CustomTexts;
+        if (lines == null || CustomTexts.Count == 0) return;
+        bool coop = VersionSafe.IsCoopMode();
+        var judgeGroup = JudgeGroupTransform(coop);
+        // 读判定组实际位置和缩放（包含布局编辑器偏移），不改判定条本身的位置。
+        bool judgeGrowsUp = judgeGroup && CustomTextLayout.JudgementMayGrowUp(coop, settings.JudgementLocationUp)
+            && JudgementNeedsUpwardStack(lines, judgeGroup);
+        float bpmY = -BpmTextHeight() - CustomTextLayout.StackStep;
+        float judgeY = CustomTextLayout.JudgementStart(judgeGrowsUp,
+            judgeGrowsUp ? JudgementStackTop(lines, judgeGroup) : 0f);
+        float comboY = ComboTextBottom() - CustomTextLayout.StackStep;
         for (int i = 0; i < CustomTexts.Count && i < lines.Count; i++)
         {
             var text = CustomTexts[i];
@@ -1181,7 +1179,7 @@ public class Overlay
             int target = Mathf.Clamp(line.StackTarget, 0, 3);
             if (target == 0) continue;
             var rt = text.rectTransform;
-            var want = GetStackGroupTransform(target);
+            var want = target == 2 ? judgeGroup : GetStackGroupTransform(target);
             if (want != null && rt.parent != want) rt.SetParent(want, false);
             float step = CustomTextLayout.Advance(line, text.preferredHeight);
             switch (target)
@@ -1193,8 +1191,8 @@ public class Overlay
                     break;
                 case 2:
                     rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 0f);
-                    rt.anchoredPosition = new Vector2(line.OffsetX, judgeY + line.OffsetY);
-                    judgeY -= step;
+                    rt.anchoredPosition = new Vector2(line.OffsetX,
+                        CustomTextLayout.PlaceJudgementRow(ref judgeY, judgeGrowsUp, step, line.OffsetY));
                     break;
                 default:
                     rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 0.5f);
@@ -1203,6 +1201,54 @@ public class Overlay
                     break;
             }
         }
+    }
+
+    private bool JudgementNeedsUpwardStack(List<CustomTextLine> lines, RectTransform judgeGroup)
+    {
+        float cursor = CustomTextLayout.JudgementStart(false, 0f);
+        float bottomY = judgeGroup.anchoredPosition.y;
+        float scaleY = judgeGroup.localScale.y;
+        for (int i = 0; i < CustomTexts.Count && i < lines.Count; i++)
+        {
+            var line = lines[i];
+            var text = CustomTexts[i];
+            if (!text || line == null || !line.InStack || line.StackTarget != 2
+                || !CustomTextLayout.IsVisible(line, _outsidePlayActive)) continue;
+
+            // Check the whole automatic stack, not just the first row. Manual
+            // per-row offsets stay additive and do not flip the stack on drag.
+            if (CustomTextLayout.JudgementRowFallsBelow(bottomY, scaleY, cursor)) return true;
+            cursor -= CustomTextLayout.Advance(line, line.AutoHeight ? text.preferredHeight : 0f);
+        }
+        return false;
+    }
+
+    private float JudgementStackTop(List<CustomTextLine> lines, RectTransform judgeGroup)
+    {
+        float top = judgeGroup.rect.height;
+        if (!HitOffsetText || !HitOffsetText.isActiveAndEnabled) return top;
+        // The optional hit-offset readout is usually directly above the judgement
+        // bar. Keep an upward stack clear of it when the two widgets are adjacent.
+        var hit = HitOffsetText.rectTransform;
+        var scale = judgeGroup.localScale;
+        float hitStart = (hit.anchoredPosition.y - judgeGroup.anchoredPosition.y) / scale.y;
+        float hitTop = hitStart + hit.rect.height * hit.localScale.y / scale.y;
+        float hitCenter = hit.anchoredPosition.x;
+        float hitWidth = hit.rect.width * Mathf.Abs(hit.localScale.x);
+        for (int i = 0; i < CustomTexts.Count && i < lines.Count; i++)
+        {
+            var line = lines[i];
+            var text = CustomTexts[i];
+            if (!text || line == null || !line.InStack || line.StackTarget != 2
+                || !CustomTextLayout.IsVisible(line, _outsidePlayActive)) continue;
+
+            var row = text.rectTransform;
+            float rowCenter = judgeGroup.anchoredPosition.x + line.OffsetX * scale.x;
+            float rowWidth = row.rect.width * Mathf.Abs(row.localScale.x * scale.x);
+            if (CustomTextLayout.JudgementSharesColumn(rowCenter, rowWidth, hitCenter, hitWidth))
+                return CustomTextLayout.JudgementOccupiedTop(top, hitStart, hitTop, sameColumn: true);
+        }
+        return top;
     }
 
     /// <summary>是否存在「非游玩也显示」的启用行（决定菜单里是否点亮画布）。</summary>
@@ -1914,44 +1960,20 @@ public class Overlay
         UpdateAttempts();
     }
 
-    /// <summary>标记本次 Show 来自主动启用/重建，允许紧随其后的同格 scnGame.Play 被去重。</summary>
-    internal void MarkShownByEnable() => _shownByEnable = true;
-
-    public void Show(int floor, bool suppressNativeUI = false)
+    private void ShowCore(int floor, bool suppressNativeUI, bool newAttempt)
     {
         var s = Main.Settings;
         var hash = PlayCount.GetMapHash();
-        // 去重只针对「局内启用的主动首显紧跟同一格 scnGame.Play」这一正常路径；
-        // 死亡重试（IsDeath）必须完整走 Show，否则 IsDeath/SongPlaying/ComboTitle
-        // 状态不复位：时间会冻结在误判的“播放完毕”，备用连击标题也回不到 Perfect。
-        if (GameObject != null && GameObject.activeSelf && !IsDeath && _shownByEnable
-            && _lastShownSeqID == floor
-            && _lastShownCheckpoints == GameRefs.CheckpointsUsed
-            && _lastShownPlayers == VersionSafe.GetPlayerCount()
-            && LastHash.Equals(hash)
-            // 非游玩显示模式曾点亮画布（隐藏了全部内置元素）：去重前必须先恢复，
-            // 否则整关的内置 UI 都停留在菜单模式的隐藏态。
-            && !_outsidePlayActive)
-        {
-            // Main.Enable 的主动首显与随后到达的 scnGame.Play 是同一局的同一格，
-            // 不应再次 AddAttempts/重置统计；也不要把已经推进的 Progress 写回起点。
-            _shownByEnable = false;
-            ApplyPositionOffsets();
-            return;
-        }
-        // 去重未命中的路径同样可能处于非游玩显示模式（如开关开启后从菜单进关）。
+        // 从菜单预览切回关卡时，恢复被非游玩模式隐藏的内置元素。
         if (_outsidePlayActive)
         {
             _outsidePlayActive = false;
             RestoreBuiltInTexts();
             if (_progressBarObject) _progressBarObject.SetActive(s.ShowProgressBar);
         }
-        _shownByEnable = false;
-        // 会话尝试计数（{SessionAttempts}）：每次真实开局（含死亡重试）计一次。
         _textAnimations.Clear();
         TemplateEngine.ResetRuntime(clearBindings: false);
         Tags.GameTags.ResetAnimationStates();
-        Tags.GameTags.SessionAttemptCount++;
         ExtendedOverlay?.OnShow(floor);
         // 进关必须按设置恢复进度条：此前只有「非游玩恢复块」里才 SetActive，
         // 一旦 Exit 因异常/时序被跳过，整关都没有进度条，且 Show 自己不会再点回来。
@@ -1980,7 +2002,7 @@ public class Overlay
         // 尝试/最佳记录的倍速键只用歌曲音高：行星速度会随 BPM 事件在关卡中变化，
         // 混入会导致同一地图产生多套统计 key（数据错误）。
         LastMultiplier = (float)GameRefs.SongPitch;
-        if (!AutoOnceEnabled) PlayCount.AddAttempts(LastHash, StartProgress);
+        StartAttemptAccounting(newAttempt);
         SetupTextManager();
         // ApplyFontToAll 对自定义行的字体/阴影/字号应用遍历的是运行时 CustomTexts 列表；
         // 放在 Rebuild 之前跑时列表还是空的，这一整段会被跳过——这正是「重启后样式不对、
@@ -2051,9 +2073,6 @@ public class Overlay
         ApplyAlignment();
         ApplyFontStyle();
         if (!suppressNativeUI && s.RepositionAutoText) RepositionAutoText(s.AnyStackedTextVisible, s.Size);
-        _lastShownSeqID = floor;
-        _lastShownCheckpoints = GameRefs.CheckpointsUsed;
-        _lastShownPlayers = VersionSafe.GetPlayerCount();
         RefreshTimeLabels();
     }
 
@@ -2076,7 +2095,7 @@ public class Overlay
         OverlayTextManager.SetBest(1);
     }
 
-    public void Hide()
+    private void HideCore(bool cancelUnplayedAttempt)
     {
         // Hide can be called by scene teardown or mod disable while outside-play mode is
         // active. Do not leave the global tag gate disabled after the overlay is gone.
@@ -2093,10 +2112,8 @@ public class Overlay
             GameObject.SetActive(false);
             if (_mono) _mono.enabled = false;
         }
-        // 离开关卡后「局内启用的主动首显」这一去重前提已不存在，必须失效，
-        // 否则非游玩显示模式点亮画布后进关，Show 的去重会跳过完整初始化。
-        _shownByEnable = false;
         bool dataChanged = false;
+        float? finalProgress = null;
         try
         {
             if (OverlayTextManager != null)
@@ -2108,15 +2125,11 @@ public class Overlay
                     _lastSavedStartProgress = -1;
                     dataChanged = true;
                 }
-                if (StartProgress == progress && !AutoOnceEnabled
-                    && (PlayCount.GetData(LastHash)?.GetAttempts(StartProgress, LastMultiplier) ?? 0) > 0)
-                {
-                    PlayCount.RemoveAttempts(LastHash, StartProgress);
-                    dataChanged = true;
-                }
+                finalProgress = progress;
             }
         }
         catch (Exception e) { Loader.Warning($"Hide: {e.Message}"); }
+        dataChanged |= FinishAttemptAccounting(cancelUnplayedAttempt, finalProgress);
         // 已经隐藏且没有待结算记录时不必每次场景回调都写两份 Plays.dat；
         // Main.Dispose 仍会在真正禁用时做最终保存。
         if (wasActive || _lastSavedStartProgress != -1 || dataChanged) PlayCount.Save();
@@ -2128,9 +2141,8 @@ public class Overlay
 
     public void Destroy()
     {
-        // Disable/重建也必须走 Hide 的结算与原生 UI 还原路径；只 Destroy GameObject
-        // 会留下未结算的 attempt、已偏移的 Beta/auto 文本和 pending best。
-        try { Hide(); }
+        // 禁用或重建只卸下覆盖层，不代表玩家放弃了这一局。仍保存最佳记录和还原原生 UI。
+        try { HideCore(cancelUnplayedAttempt: false); }
         catch (Exception e) { Loader.Warning($"Overlay destroy cleanup failed: {e.Message}"); }
         finally
         {
