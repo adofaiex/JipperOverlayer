@@ -169,14 +169,15 @@ jobs:
       - name: Extract release notes
         shell: pwsh
         run: |
-          $root = "${{ github.workspace }}"
-          $tag = "${{ github.ref_name }}"
-          $lines = Get-Content "$root/CHANGELOG.md"
-          $in = $false; $out = @()
+          $version = [regex]::Escape(($env:GITHUB_REF_NAME -replace '^v', ''))
+          $heading = "^##\s+v?$version(?=\s|$)"
+          $lines = Get-Content -LiteralPath 'CHANGELOG.md'
+          $inSection = $false; $out = @()
           foreach ($line in $lines) {
-            if ($line -match "^## $tag") { $in = $true; continue }
-            if ($in -and $line -match "^## ") { break }
-            if ($in) { $out += $line }
+            if ($line -match '^##\s+') {
+              if ($inSection) { break }
+              $inSection = $line -match $heading
+            } elseif ($inSection) { $out += $line }
           }
           $body = $out -join "`n"
           if ($body.Trim() -eq "") { $body = "See CHANGELOG.md for details." }

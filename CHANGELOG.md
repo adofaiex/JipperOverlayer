@@ -5,8 +5,9 @@
 - Add complete configuration profiles with default creation, duplication, rename, save, switch and inactive-profile deletion. Switching saves outgoing edits and refreshes overlay templates, fonts, colors and custom rows without restarting the mod. Atomic `Profiles.json` storage restores the selected profile after restart and supports backup recovery; existing settings are imported as `Default`. Approved game JS patches remain global and are not authorized by profile switching.
 - Add profile persistence regression checks to Windows CI. In-game rendering/switching acceptance is pending.
 - Profile switching refreshes conditional game patches and overall scale, while retaining current in-memory game-script approvals instead of reloading stale disk approvals.
+- Keep approved patch Tag writes valid across profile changes, restore the previous overlay when a switch fails, and allow UMM profile management with F7 after a loaded mod is disabled.
 
-## 1.1.8-rc.1 — 2026-12-04
+## v1.1.8-rc.1 — 2026-12-04
 
 This is a prerelease. Automated build and regression checks passed, but in-game validation is still pending for static Chinese text after a font rescan, pseudo BPM redisplay, hidden built-in row sampling, and custom group layout. UMM uses numeric package version 1.1.8.0; the release tag and assembly informational version identify this as RC1. The stable update index remains unchanged.
 

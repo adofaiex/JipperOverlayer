@@ -28,6 +28,9 @@ public partial class ExtendedOverlayModule
     private float _lastMapTotalTime = -1f;
     private float _lastMusicTimeSeen = -1f;
     private bool _musicStopped;
+    private (float Elapsed, float Total)? _musicTimeSample, _mapTimeSample;
+    private enum MusicSource { Missing, NoClip, WithClip }
+    private MusicSource _musicSource;
     public int DecimalPrecision = 2;
 
     private static System.Reflection.PropertyInfo _authorProperty;
@@ -117,10 +120,15 @@ public partial class ExtendedOverlayModule
 
     public void UpdateStart()
     {
+        if (_overlay.StartTile == GameRefs.CurrentSeqID) RefreshStart();
+    }
+
+    internal void RefreshStart()
+    {
         var s = Main.Settings;
-        if (!s.ShowStart || !_overlay.GameObject.activeSelf || _overlay.StartTile != GameRefs.CurrentSeqID) return;
+        if (!s.ShowStart || !_overlay.GameObject.activeSelf || _overlay.StartTile <= 0) return;
         if (TemplateEngine.TryApply(s.Labels.StartTemplate, StartText)) return;
-        StartText.text = $"<color=white>{s.Labels.Start}{s.Labels.StartSeparator}</color>{_overlay.StartTile} ({Math.Round(_overlay.OverlayTextManager.GetProgress() * 100, DecimalPrecision)}%)";
+        StartText.text = $"<color=white>{s.Labels.Start}{s.Labels.StartSeparator}</color>{_overlay.StartTile} ({Math.Round(_overlay.StartProgress * 100, DecimalPrecision)}%)";
         StartText.color = s.Colors.JStart;
     }
 
@@ -147,6 +155,29 @@ public partial class ExtendedOverlayModule
             ? TimeFormatter.FormatWithDecimals(time, hour)
             : TimeFormatter.Format(time, hour);
 
+    private static MusicSource DescribeMusic(AudioSource song) => song is null ? MusicSource.Missing
+        : song.clip == null ? MusicSource.NoClip : MusicSource.WithClip;
+
+    private static bool UseMapTime(MusicSource source, Settings settings)
+        => source == MusicSource.Missing || (source == MusicSource.NoClip && settings.ShowMapTimeIfNotMusic);
+
+    internal void RefreshTime()
+    {
+        if (!_overlay.GameObject.activeSelf) return;
+        if (!_overlay.IsDeath)
+        {
+            UpdateTime();
+            return;
+        }
+
+        var s = Main.Settings;
+        bool mapFallback = s.ShowMusicTime && UseMapTime(_musicSource, s);
+        if (s.ShowMusicTime && !mapFallback && _musicTimeSample is { } music)
+            RenderMusicTime(music.Elapsed, music.Total);
+        if ((s.ShowMapTime || mapFallback) && _mapTimeSample is { } map)
+            RenderMapTime(map.Elapsed, map.Total, mapFallback);
+    }
+
     public void UpdateTime()
     {
         if (!_overlay.GameObject.activeSelf || _overlay.IsDeath) return;
@@ -156,10 +187,10 @@ public partial class ExtendedOverlayModule
         // --- Music Time ---
         if (s.ShowMusicTime)
         {
-            var song = GameRefs.Song;
-            if (song is not AudioSource audioSrc) requireMusicToMap = true;
-            else if (audioSrc.clip == null && s.ShowMapTimeIfNotMusic) requireMusicToMap = true;
-            else
+            var audioSrc = GameRefs.Song as AudioSource;
+            _musicSource = DescribeMusic(audioSrc);
+            requireMusicToMap = UseMapTime(_musicSource, s);
+            if (!requireMusicToMap)
             {
                 float time = audioSrc.time;
                 if (float.IsNaN(time) || float.IsInfinity(time) || time < 0) time = 0;
@@ -182,9 +213,6 @@ public partial class ExtendedOverlayModule
                 {
                     _lastMusicTimeTick = curTick;
 
-                    bool hourNeed = totalTime >= 3600;
-                    _overlay.MusicTimeCache ??= FmtTime(totalTime, hourNeed);
-
                     bool suppressWrite = false;
                     if (time > 0) _overlay.SongPlaying = true;
                     else if (_overlay.SongPlaying)
@@ -202,16 +230,8 @@ public partial class ExtendedOverlayModule
 
                     if (!suppressWrite)
                     {
-                        // 模板接管：整行（含标签/颜色）由模板决定，内置排版整段跳过。
-                        if (!TemplateEngine.TryApply(s.Labels.MusicTimeTemplate, _overlay.TimeText))
-                        {
-                            string timeStr = time == totalTime
-                                ? _overlay.MusicTimeCache
-                                : FmtTime(time, hourNeed);
-
-                            _overlay.TimeText.text = $"{_overlay._musicTimeLabel}{timeStr}~{_overlay.MusicTimeCache}";
-                            _overlay.TimeText.color = totalTime > 0 ? s.Colors.GetMusicTimeColor(time / totalTime) : Color.white;
-                        }
+                        _musicTimeSample = (time, totalTime);
+                        RenderMusicTime(time, totalTime);
                     }
                 }
             }
@@ -227,28 +247,65 @@ public partial class ExtendedOverlayModule
             float totalTime = (float)floors[floors.Count - 1].entryTime;
             if (time < 0) time = 0;
             else if (time > totalTime) time = totalTime;
-            if (!s.ShowMapTime && !requireMusicToMap) return;
             // 地图时间同样限制到约 10Hz；否则 OverlayMono 每帧都会拼接字符串并
             // 触发 TMP 重建。总时长变化时强制刷新，避免地图数据热切换后显示旧总时长。
             int mapTick = (int)(time * 10);
             if (mapTick == _lastMapTimeTick && Math.Abs(totalTime - _lastMapTotalTime) < 0.001f) return;
             _lastMapTimeTick = mapTick;
             _lastMapTotalTime = totalTime;
-            bool hourNeed = totalTime >= 3600;
-            _overlay.MapTimeCache ??= FmtTime(totalTime, hourNeed);
-            string timeStr = time == totalTime ? _overlay.MapTimeCache : FmtTime(time, hourNeed);
-            string text = $"{_overlay._mapTimeLabel}{timeStr}~{_overlay.MapTimeCache}";
-            if (s.ShowMapTime && !TemplateEngine.TryApply(s.Labels.MapTimeTemplate, _overlay.MapTimeText))
-            {
-                _overlay.MapTimeText.text = text;
-                _overlay.MapTimeText.color = totalTime > 0 ? s.Colors.GetMapTimeColor(time / totalTime) : Color.white;
-            }
-            if (requireMusicToMap && !TemplateEngine.TryApply(s.Labels.MusicTimeTemplate, _overlay.TimeText))
-            {
-                _overlay.TimeText.text = text;
-                _overlay.TimeText.color = totalTime > 0 ? s.Colors.GetMusicTimeColor(time / totalTime) : Color.white;
-            }
+            if (!s.ShowMusicTime) _musicSource = DescribeMusic(GameRefs.Song as AudioSource);
+            _mapTimeSample = (time, totalTime);
+            RenderMapTime(time, totalTime, requireMusicToMap);
         }
+    }
+
+    private void RenderMusicTime(float time, float totalTime)
+    {
+        var s = Main.Settings;
+        if (ApplyTimeTemplate(s.Labels.MusicTimeTemplate, _overlay.TimeText, time, totalTime, music: true)) return;
+        bool hourNeed = totalTime >= 3600;
+        _overlay.MusicTimeCache ??= FmtTime(totalTime, hourNeed);
+        string timeStr = time == totalTime ? _overlay.MusicTimeCache : FmtTime(time, hourNeed);
+        _overlay.TimeText.text = $"{_overlay._musicTimeLabel}{timeStr}~{_overlay.MusicTimeCache}";
+        _overlay.TimeText.color = totalTime > 0 ? s.Colors.GetMusicTimeColor(time / totalTime) : Color.white;
+    }
+
+    private void RenderMapTime(float time, float totalTime, bool musicFallback)
+    {
+        var s = Main.Settings;
+        bool hourNeed = totalTime >= 3600;
+        _overlay.MapTimeCache ??= FmtTime(totalTime, hourNeed);
+        string timeStr = time == totalTime ? _overlay.MapTimeCache : FmtTime(time, hourNeed);
+        string text = $"{_overlay._mapTimeLabel}{timeStr}~{_overlay.MapTimeCache}";
+        if (s.ShowMapTime && !ApplyTimeTemplate(s.Labels.MapTimeTemplate, _overlay.MapTimeText, time, totalTime, music: false))
+        {
+            _overlay.MapTimeText.text = text;
+            _overlay.MapTimeText.color = totalTime > 0 ? s.Colors.GetMapTimeColor(time / totalTime) : Color.white;
+        }
+        if (musicFallback && !ApplyTimeTemplate(s.Labels.MusicTimeTemplate, _overlay.TimeText, time, totalTime, music: true))
+        {
+            _overlay.TimeText.text = text;
+            _overlay.TimeText.color = totalTime > 0 ? s.Colors.GetMusicTimeColor(time / totalTime) : Color.white;
+        }
+    }
+
+    private static bool ApplyTimeTemplate(string template, TextMeshProUGUI text, float time, float total, bool music)
+    {
+        if (string.IsNullOrEmpty(template)) return TemplateEngine.TryApply(template, text);
+        bool hour = total >= 3600;
+        object ReadSample(string name) => name switch
+        {
+            "MusicTime" when music => FmtTime(time, hour),
+            "MusicTotal" when music => FmtTime(total, hour),
+            "MusicSeconds" when music => Math.Round(time, 4),
+            "MusicTotalSeconds" when music => Math.Round(total, 4),
+            "MapTime" when !music => FmtTime(time, hour),
+            "MapTotal" when !music => FmtTime(total, hour),
+            "MapSeconds" when !music => Math.Round(time, 4),
+            "MapTotalSeconds" when !music => Math.Round(total, 4),
+            _ => null,
+        };
+        return TemplateEngine.TryApply(template, text, 0, Color.white, readSample: ReadSample);
     }
 
     public Color UpdateComboColor(int combo)
@@ -278,6 +335,8 @@ public partial class ExtendedOverlayModule
         _timings = null;
         _timingsSum = 0;
         _lastTiming = 0;
+        _musicTimeSample = _mapTimeSample = null;
+        _musicSource = MusicSource.Missing;
         InvalidateTimeCaches();
         _authorSource = null;
         _authorProperty = null;
@@ -288,6 +347,8 @@ public partial class ExtendedOverlayModule
     {
         _timings = null;
         _timingsSum = 0;
+        _musicTimeSample = _mapTimeSample = null;
+        _musicSource = MusicSource.Missing;
     }
 
     // ===== Pseudo-BPM Detection =====

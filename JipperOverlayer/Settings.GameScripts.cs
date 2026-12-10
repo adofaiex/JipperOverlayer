@@ -91,9 +91,9 @@ public partial class Settings
                 "Both hooks: control(key) reads a toggle, text or numeric value. setTag(name, value) sets a custom tag, never a built-in tag.",
                 "두 훅 공통: control(key)로 스위치, 텍스트, 숫자 값을 읽습니다. setTag(name, value)는 사용자 태그에만 값을 씁니다."));
             HelpLabel(AdvancedText(
-                "先在自定义 Tag 中创建 MyPatchText 并勾选「由高级补丁赋值」，再在模板里使用 {MyPatchText}。每次运行钩子成功后发布本次赋的值；暂停会清除该补丁发布的值。",
-                "Create MyPatchText under Custom Tags and enable ‘Patch value’. Use {MyPatchText} in a template. Values are published after each successful hook call; pausing clears this patch’s published values.",
-                "사용자 태그에서 MyPatchText를 만들고 ‘패치 값’을 켜세요. 템플릿에는 {MyPatchText}를 사용합니다. 훅이 성공할 때마다 설정한 값을 게시하며, 일시 중지하면 이 패치가 게시한 값을 지웁니다."));
+                "在自定义 Tag 中创建 MyPatchText 并勾选「由高级补丁赋值」，然后应用补丁。在模板里使用 {MyPatchText}。新增可写 Tag 后需要重新应用，暂停补丁会清除它发布的值。",
+                "Create MyPatchText under Custom Tags, enable ‘Patch value’, and apply the patches. Use {MyPatchText} in a template. Apply again after adding a writable tag. Pausing a patch clears its published values.",
+                "사용자 태그에서 MyPatchText를 만들고 ‘패치 값’을 켠 뒤 패치를 적용하세요. 템플릿에는 {MyPatchText}를 사용합니다. 쓰기 가능한 태그를 추가하면 패치를 다시 적용하세요. 패치를 일시 중지하면 게시한 값이 지워집니다."));
             HelpLabel(AdvancedText("复制签名与代码，分别粘贴到对应输入框。复制不会改动或应用补丁。",
                 "Copy the signature and code separately and paste each into its matching field. Copying does not edit or apply patches.",
                 "서명과 코드를 각각 복사해 해당 입력란에 붙여 넣으세요. 복사만으로 패치가 수정되거나 적용되지 않습니다."));

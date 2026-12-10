@@ -251,6 +251,11 @@ public partial class Settings
 
     public void OnGUI()
     {
+        if (_clearProfileFocus)
+        {
+            GUI.FocusControl(null);
+            _clearProfileFocus = false;
+        }
         // UMM 在同一次 IMGUI pass 里先画自己的控件再调本回调，其控件可能把
         // GUI.changed 置真——不清零的话「有改动」会跨帧污染，RefreshVisibility
         // 在设置窗口每帧都跑，非游玩模式下的行位置跟着游戏态条件漂移。
@@ -469,7 +474,7 @@ public partial class Settings
             {
                 // 时间格式切换后必须作废已缓存的格式化总时长，否则缓存还是旧格式
                 var o = Overlayer.Overlay.Instance;
-                if (o != null) { o.MusicTimeCache = null; o.MapTimeCache = null; o.UpdateTime(); }
+                if (o != null) { o.RefreshTimeLabels(); o.ExtendedOverlay?.RefreshTime(); }
             }
         });
 
@@ -1266,7 +1271,7 @@ public partial class Settings
 
     static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
-    static float Slide(string label, float v, float min, float max)
+    float Slide(string label, float v, float min, float max)
     {
         GUILayout.BeginHorizontal();
         GUILayout.Label(label, GUILayout.Width(120));
@@ -1295,7 +1300,7 @@ public partial class Settings
         return Math.Abs(nv - v) > 0.001f ? nv : v;
     }
 
-    static void SlideField(ref float field, string label, float min, float max, Action onChange)
+    void SlideField(ref float field, string label, float min, float max, Action onChange)
     {
         float next = Slide(label, field, min, max);
         if (Math.Abs(next - field) <= 0.001f) return;
@@ -1303,7 +1308,7 @@ public partial class Settings
         onChange?.Invoke();
     }
 
-    static void IntSlideField(ref int field, string label, float min, float max, Action onChange)
+    void IntSlideField(ref int field, string label, float min, float max, Action onChange)
     {
         float next = Slide(label, field, min, max);
         int rounded = (int)Math.Round(next);
@@ -1336,7 +1341,7 @@ public partial class Settings
         if (Math.Abs(nx - vx) > 0.001f || Math.Abs(ny - vy) > 0.001f) { vx = nx; vy = ny; Overlayer.Overlay.Instance?.ApplyPositionOffsets(); }
     }
 
-    static readonly Dictionary<string, string> _slideFields = new();
+    readonly Dictionary<string, string> _slideFields = new();
     static readonly Dictionary<string, bool> _jColorFold = new();
     private static readonly GUIStyle _foldBtn = new()
     {

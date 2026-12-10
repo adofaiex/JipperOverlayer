@@ -11,13 +11,13 @@ namespace JipperOverlayer.Melon;
 
 public class JipperMelonMod : MelonMod
 {
-    private static MelonHandler _handler;
+    internal static MelonHandler Handler { get; private set; }
     private static bool _enabled;
 
     public override void OnInitializeMelon()
     {
-        _handler = new MelonHandler();
-        Main.Init(_handler);
+        Handler = new MelonHandler();
+        Main.Init(Handler);
 
         // Register preferences
         var cat = MelonPreferences.CreateCategory("JipperOverlayer", "Jipper Overlayer");
@@ -55,8 +55,8 @@ public class JipperMelonMod : MelonMod
             Main.Disable();
         }
 
-        if (_enabled)
-            _handler?.TriggerOnUpdate(Time.deltaTime);
+        // Core processes queued settings actions even while the overlay is disabled.
+        Handler?.TriggerOnUpdate(Time.deltaTime);
     }
 
     public override void OnGUI()
@@ -150,7 +150,7 @@ internal static class SettingsWindow
         _scrollPos = GUILayout.BeginScrollView(_scrollPos, false, true);
 
         GUILayout.Label("-- Mod Settings --", GUILayout.ExpandWidth(true));
-        Main.Settings.OnGUI();
+        JipperMelonMod.Handler.TriggerOnGUI();
 
         GUILayout.EndScrollView();
 

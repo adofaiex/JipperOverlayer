@@ -138,15 +138,36 @@ internal static partial class TemplateEngine
             Template = source;
             _segments?.Clear();
         }
+
+        internal RenderState Copy()
+        {
+            var copy = new RenderState { Template = Template };
+            if (_segments == null) return copy;
+            copy._segments = new Dictionary<Segment, SegmentValue>(_segments.Count);
+            foreach (var segment in _segments) copy._segments.Add(segment.Key, segment.Value.Copy());
+            return copy;
+        }
     }
 
     private sealed class SegmentValue
     {
         internal string Last;
         internal bool Observed, Previous;
+        internal int ProfileRevision;
         internal double Started = double.NegativeInfinity;
         internal RenderState BranchTrue, BranchFalse, Custom;
         internal SegmentValue LeftOperand, RightOperand;
+
+        internal SegmentValue Copy()
+        {
+            var copy = (SegmentValue)MemberwiseClone();
+            copy.BranchTrue = BranchTrue?.Copy();
+            copy.BranchFalse = BranchFalse?.Copy();
+            copy.Custom = Custom?.Copy();
+            copy.LeftOperand = LeftOperand?.Copy();
+            copy.RightOperand = RightOperand?.Copy();
+            return copy;
+        }
     }
 
     private static bool TryEvaluateNode(Segment seg, SegmentValue state, out string text)
@@ -171,6 +192,12 @@ internal static partial class TemplateEngine
         else
         {
             double now = UnityEngine.Time.realtimeSinceStartup;
+            if (state.ProfileRevision != _profileRevision)
+            {
+                state.ProfileRevision = _profileRevision;
+                state.Observed = false;
+                state.Started = double.NegativeInfinity;
+            }
             // Preview reads never affect a live row. First observation establishes a baseline.
             if (state.Observed && !state.Previous && condition) state.Started = now;
             state.Observed = true;

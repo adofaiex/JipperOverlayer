@@ -10,7 +10,7 @@ namespace JipperOverlayer;
 /// <summary>One atomic catalog owns both selection and snapshots; names never become paths.</summary>
 internal sealed class ConfigurationProfiles
 {
-    internal sealed class Profile
+    private sealed class Profile
     {
         public string Id;
         public string Name;
@@ -26,14 +26,17 @@ internal sealed class ConfigurationProfiles
 
     private Catalog _catalog;
     private readonly string _path;
-    private readonly Action<string, string> _write;
+    private readonly Action<string, string, bool> _write;
     private readonly Action<JObject> _validateData;
-    internal IReadOnlyList<Profile> Profiles => _catalog.Profiles.Select(Clone).ToArray();
+    private bool _preserveBackup;
+    private IReadOnlyList<(string Id, string Name)> _profileNames;
+    internal IReadOnlyList<(string Id, string Name)> Profiles =>
+        _profileNames ??= Array.AsReadOnly(_catalog.Profiles.Select(p => (p.Id, p.Name)).ToArray());
     internal string ActiveId => _catalog.ActiveId;
     internal string ActiveName => _catalog.Profiles.Single(p => p.Id == ActiveId).Name;
     internal JObject ActiveData => (JObject)_catalog.Profiles.Single(p => p.Id == ActiveId).Data.DeepClone();
 
-    internal ConfigurationProfiles(string path, JObject initial, Action<string, string> write, Action<JObject> validateData = null)
+    internal ConfigurationProfiles(string path, JObject initial, Action<string, string, bool> write, Action<JObject> validateData = null)
     {
         _path = path;
         _write = write;
@@ -45,9 +48,11 @@ internal sealed class ConfigurationProfiles
             try
             {
                 if (new FileInfo(file).Length > 16777216) throw new InvalidDataException("Configuration profile catalog exceeds 16 MiB.");
-                var catalog = JsonConvert.DeserializeObject<Catalog>(File.ReadAllText(file));
+                var catalog = JsonConvert.DeserializeObject<Catalog>(File.ReadAllText(file),
+                    new JsonSerializerSettings { DateParseHandling = DateParseHandling.None });
                 Validate(catalog);
                 _catalog = catalog;
+                _preserveBackup = file != path;
                 return;
             }
             catch (Exception e) { last = e; }
@@ -61,12 +66,12 @@ internal sealed class ConfigurationProfiles
 
     internal JObject Get(string id) => (JObject)Find(_catalog, id).Data.DeepClone();
     internal void SaveCurrent(JObject data) => Commit(c => Find(c, c.ActiveId).Data = (JObject)data.DeepClone());
-    internal void Switch(string id, JObject current) => Commit(c =>
+    internal void Switch(string id, JObject current, Action apply = null, Action restore = null) => Commit(c =>
     {
         Find(c, c.ActiveId).Data = (JObject)current.DeepClone();
         Find(c, id);
         c.ActiveId = id;
-    });
+    }, apply, restore);
     internal string Create(string name, JObject data, JObject current)
     {
         string id = Guid.NewGuid().ToString("N");
@@ -89,15 +94,30 @@ internal sealed class ConfigurationProfiles
         c.Profiles.Remove(Find(c, id));
     });
 
-    private void Commit(Action<Catalog> edit)
+    private void Commit(Action<Catalog> edit, Action apply = null, Action restore = null)
     {
-        var next = JsonConvert.DeserializeObject<Catalog>(JsonConvert.SerializeObject(_catalog));
+        var next = new Catalog { Version = _catalog.Version, ActiveId = ActiveId, Profiles = _catalog.Profiles.Select(Clone).ToList() };
         edit(next);
         Validate(next);
         string json = JsonConvert.SerializeObject(next, Formatting.Indented);
         if (System.Text.Encoding.UTF8.GetByteCount(json) > 16777216) throw new InvalidDataException("Configuration profile catalog exceeds 16 MiB.");
-        _write(_path, json);
+        try
+        {
+            apply?.Invoke();
+            _write(_path, json, _preserveBackup);
+        }
+        catch (Exception failure)
+        {
+            try { restore?.Invoke(); }
+            catch (Exception rollback)
+            {
+                throw new AggregateException("Profile switch failed and the previous overlay could not be restored.", failure, rollback);
+            }
+            throw;
+        }
         _catalog = next; // A failed write must not change the in-memory selection or snapshots.
+        _preserveBackup = false;
+        _profileNames = null;
     }
     private static Profile Find(Catalog catalog, string id) => catalog.Profiles.FirstOrDefault(p => p.Id == id)
         ?? throw new ArgumentException("Configuration profile does not exist.");

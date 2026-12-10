@@ -10,16 +10,32 @@ internal static class PatchTagValues
     private static HashSet<string> _allowed = new(StringComparer.Ordinal);
     private static long _order;
 
-    internal static void SetNames(IEnumerable<string> names)
+    internal static void SetNames(IEnumerable<string> names, bool pruneValues = true)
     {
-        var next = new HashSet<string>(names, StringComparer.Ordinal);
-        foreach (var entry in Owners.Values)
-            foreach (string old in _allowed)
-                if (!next.Contains(old)) entry.Remove(old);
-        _allowed = next;
+        _allowed = new HashSet<string>(names, StringComparer.Ordinal);
+        if (pruneValues) PruneHidden();
     }
 
-    internal static bool CanWrite(string name) => _allowed.Contains(name);
+    internal static void PruneHidden()
+    {
+        foreach (var entry in Owners.Values)
+        {
+            List<string> hidden = null;
+            foreach (string name in entry.Keys)
+                if (!_allowed.Contains(name)) (hidden ??= new()).Add(name);
+            if (hidden != null) foreach (string name in hidden) entry.Remove(name);
+        }
+    }
+
+    internal static string[] CaptureNames()
+    {
+        var names = new List<string>(_allowed.Count);
+        foreach (string name in _allowed)
+            if (GameScriptControl.IsKey(name)) names.Add(name);
+        names.Sort(StringComparer.Ordinal);
+        return names.ToArray();
+    }
+
     internal static void Publish(object owner, Dictionary<string, object> staged)
     {
         if (staged == null) return;

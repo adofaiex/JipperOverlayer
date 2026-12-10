@@ -15,12 +15,12 @@ public static partial class Main
         if (FontManager.FontList != null && !string.IsNullOrEmpty(next.FontName))
             next.FontIndex = Math.Max(0, FontManager.FindFontIndex(next.FontName));
         next.LabelsDirty = true;
-        Overlayer.Tags.TemplateEngine.ResetRuntime(clearBindings: true);
+        Overlayer.Tags.TemplateEngine.RebindProfile();
         Overlayer.Tags.GameTags.ResetAnimationStates();
-        Overlayer.Tags.TagManager.SetCustomTags(next.CustomTags, next.EnableTagJavaScript);
+        Overlayer.Tags.TagManager.SetCustomTags(next.CustomTags, next.EnableTagJavaScript, prunePatchValues: false);
         if (_enabled) PatchManager.RefreshPatches();
         if (_overlay == null) return;
-        _overlay.MaybeRebuildCustomTexts();
+        _overlay.MaybeRebuildCustomTexts(preserveTemplateState: true);
         _overlay.ApplyFontToAll();
         _overlay.UpdateSize();
         _overlay.RefreshVisibility();

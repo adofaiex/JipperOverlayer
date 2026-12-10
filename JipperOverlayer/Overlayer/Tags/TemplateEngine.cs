@@ -51,13 +51,18 @@ internal static partial class TemplateEngine
     public static string Evaluate(string template, int player) => EvaluateFor(template, null, player);
 
     private static ConditionalWeakTable<object, Dictionary<int, RenderState>> _surfaces = new();
-    private static readonly Dictionary<TextMeshProUGUI, (string Template, int Player, Color BaseColor, bool RefreshOnTick)> LiveRows = new();
+    private static Dictionary<object, Dictionary<int, RenderState>> _profileSurfaceBackup;
+    private static readonly Dictionary<TextMeshProUGUI, (string Template, int Player, Color BaseColor, bool RefreshOnTick, Func<string, object> ReadSample)> LiveRows = new();
     private static readonly List<TextMeshProUGUI> DeadRows = new();
     internal static int LiveRowBindingCount => LiveRows.Count;
     private static SegmentValue _invocation;
     private static int _depth;
     private static int _observationDepth;
     private static NodeStatus _observationStatus;
+    private static int _profileRevision;
+    internal static (object Surface, Func<string, object> Read) HostSample { get; private set; }
+    internal static bool TryReadHostSample(string name, out object value)
+        => (value = HostSample.Read?.Invoke(name)) != null;
 
     internal static void ResetRuntime(bool clearBindings)
     {
@@ -65,9 +70,44 @@ internal static partial class TemplateEngine
         if (clearBindings) LiveRows.Clear();
     }
 
+    // Identical templates on reused surfaces still have their last valid samples while paused.
+    internal static void RebindProfile()
+    {
+        LiveRows.Clear();
+        _profileRevision++;
+    }
+
+    internal static void BeginProfileSwitch() => _profileSurfaceBackup = new();
+
+    internal static void FinishProfileSwitch(bool restore)
+    {
+        var saved = _profileSurfaceBackup;
+        _profileSurfaceBackup = null;
+        if (!restore || saved == null) return;
+        foreach (var surface in saved)
+        {
+            _surfaces.Remove(surface.Key);
+            if (surface.Value != null) _surfaces.Add(surface.Key, surface.Value);
+        }
+    }
+
+    private static void BackUpProfileSurface(object surface, bool forEvaluation)
+    {
+        if (_profileSurfaceBackup == null || _profileSurfaceBackup.ContainsKey(surface)) return;
+        _surfaces.TryGetValue(surface, out var previous);
+        _profileSurfaceBackup.Add(surface, previous);
+        if (!forEvaluation || previous == null) return;
+        var editable = new Dictionary<int, RenderState>(previous.Count);
+        foreach (var player in previous) editable.Add(player.Key, player.Value.Copy());
+        _surfaces.Remove(surface);
+        _surfaces.Add(surface, editable);
+    }
+
     internal static void ResetSurface(object surface)
     {
-        if (surface != null) _surfaces.Remove(surface);
+        if (surface == null) return;
+        BackUpProfileSurface(surface, forEvaluation: false);
+        _surfaces.Remove(surface);
     }
 
     internal static string EvaluateFor(string template, object surface, int player = 0)
@@ -78,6 +118,7 @@ internal static partial class TemplateEngine
         try
         {
             if (surface == null) return EvaluateCore(template, new RenderState());
+            BackUpProfileSurface(surface, forEvaluation: true);
             var players = _surfaces.GetOrCreateValue(surface);
             if (!players.TryGetValue(player, out var state)) players.Add(player, state = new RenderState());
             return EvaluateCore(template, state);
@@ -96,6 +137,7 @@ internal static partial class TemplateEngine
         if (string.IsNullOrEmpty(template) || surface == null) return false;
         var parsed = GetParsed(template);
         if (parsed.Segments.Length != 1 || parsed.Segments[0].IsLiteral || parsed.Segments[0].IsNode) return false;
+        BackUpProfileSurface(surface, forEvaluation: true);
         var players = _surfaces.GetOrCreateValue(surface);
         if (!players.TryGetValue(player, out var state)) players.Add(player, state = new RenderState());
         state.SetTemplate(template);
@@ -116,6 +158,7 @@ internal static partial class TemplateEngine
         _invocation = memory;
         try
         {
+            if (TryReadHostSample(name, out value)) return NodeStatus.Value;
             if (TagManager.TryGetTagState(name, out var gate) && TagManager.IsBlockedState(gate))
                 MarkObservationFrozen();
             else if (!TagManager.TryInvoke(name, args, out value) || value == null)
@@ -185,9 +228,12 @@ internal static partial class TemplateEngine
                         continue;
                     }
                     bool blockable = TagManager.TryGetTagState(seg.TagName, out var flags) && flags != TagState.None;
-                    if (blockable && TagManager.IsBlockedState(flags)) { MarkObservationFrozen(); sb.Append(memory.Last ?? seg.Raw); continue; }
-                    if (!TagManager.TryInvoke(seg.TagName, seg.Args, out var value) || value == null)
-                    { MarkObservationInvalid(); sb.Append(seg.Raw); continue; }
+                    if (!TryReadHostSample(seg.TagName, out var value))
+                    {
+                        if (blockable && TagManager.IsBlockedState(flags)) { MarkObservationFrozen(); sb.Append(memory.Last ?? seg.Raw); continue; }
+                        if (!TagManager.TryInvoke(seg.TagName, seg.Args, out value) || value == null)
+                        { MarkObservationInvalid(); sb.Append(seg.Raw); continue; }
+                    }
                     var text = FormatValue(value, seg.Format);
                     if (blockable) memory.Last = text;
                     sb.Append(text);
@@ -257,7 +303,7 @@ internal static partial class TemplateEngine
             var text = pair.Key;
             if (!text || !text.isActiveAndEnabled) continue;
             if ((tick && pair.Value.RefreshOnTick) || NeedsLiveRefresh(pair.Value.Template, true))
-                ApplyEvaluated(pair.Value.Template, text, pair.Value.Player, pair.Value.BaseColor);
+                ApplyEvaluated(pair.Value.Template, text, pair.Value.Player, pair.Value.BaseColor, pair.Value.ReadSample);
         }
     }
 
@@ -281,25 +327,30 @@ internal static partial class TemplateEngine
 
     public static bool TryApply(string template, TextMeshProUGUI text, int player) => TryApply(template, text, player, Color.white);
 
-    internal static bool TryApply(string template, TextMeshProUGUI text, int player, Color baseColor, bool refreshOnTick = true)
+    internal static bool TryApply(string template, TextMeshProUGUI text, int player, Color baseColor,
+        bool refreshOnTick = true, Func<string, object> readSample = null)
     {
         if (!text) return !string.IsNullOrEmpty(template);
         if (string.IsNullOrEmpty(template))
         {
             LiveRows.Remove(text);
-            _surfaces.Remove(text);
+            ResetSurface(text);
             return false;
         }
         // Hosts with a dedicated refresh timer (FPS) own ordinary updates; animation still runs per frame.
-        if (NeedsLiveRefresh(template)) LiveRows[text] = (template, player, baseColor, refreshOnTick);
+        if (NeedsLiveRefresh(template)) LiveRows[text] = (template, player, baseColor, refreshOnTick, readSample);
         else LiveRows.Remove(text);
-        ApplyEvaluated(template, text, player, baseColor);
+        ApplyEvaluated(template, text, player, baseColor, readSample);
         return true;
     }
 
-    private static void ApplyEvaluated(string template, TextMeshProUGUI text, int player, Color baseColor)
+    private static void ApplyEvaluated(string template, TextMeshProUGUI text, int player, Color baseColor, Func<string, object> readSample)
     {
-        string value = EvaluateFor(template, text, player);
+        string value;
+        var saved = HostSample;
+        HostSample = readSample == null ? default : (text, readSample);
+        try { value = EvaluateFor(template, text, player); }
+        finally { HostSample = saved; }
         if (text.text != value) text.text = value;
         if (text.color != baseColor) text.color = baseColor;
     }

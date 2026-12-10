@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 using JipperOverlayer.Overlayer;
+using JipperOverlayer.Overlayer.Tags;
 
 namespace JipperOverlayer;
 
@@ -14,13 +16,14 @@ public partial class Settings
     private static string _profileName = "";
     private static bool _profilesFold;
     private static bool _confirmProfileDelete;
-    private static Action _pendingProfileAction;
+    private static readonly Queue<Action> PendingProfileActions = new();
     private static bool _writingProfileMirror;
+    private bool _clearProfileFocus;
 
     internal static Settings LoadWithProfiles()
     {
         _profiles = null;
-        _pendingProfileAction = null;
+        PendingProfileActions.Clear();
         var legacy = Load();
         try
         {
@@ -79,39 +82,49 @@ public partial class Settings
         catch (Exception e) { _profileStatus = e.Message; Loader.Warning("Save profiles failed: " + e.Message); return false; }
     }
 
-    // Buttons queue work for OnUpdate: never swap Settings halfway through an IMGUI pass.
+    // Apply clicks in order at the next update or layout, never halfway through drawing the old Settings.
     internal static void RunPendingProfileAction()
     {
-        var action = _pendingProfileAction;
-        _pendingProfileAction = null;
-        if (action == null) return;
+        if (PendingProfileActions.Count == 0) return;
         _profileStatus = "";
-        try { action(); }
-        catch (Exception e) { _profileStatus = e.Message; Loader.Warning("Profile operation failed: " + e); }
+        while (PendingProfileActions.Count != 0)
+        {
+            var action = PendingProfileActions.Dequeue();
+            try { action(); }
+            catch (Exception e) { _profileStatus = e.Message; Loader.Warning("Profile operation failed: " + e); }
+        }
     }
 
     private static void SwitchProfile(string id)
     {
+        string previousId = _profiles.ActiveId;
+        if (previousId == id) return;
         var previous = Main.Settings;
         var next = ReadProfile(_profiles.Get(id)); // Validate before saving or selecting anything.
-        string previousId = _profiles.ActiveId;
-        var previousData = CaptureProfile(previous);
-        _profiles.Switch(id, previousData);
-        try { Main.ApplyProfile(next); }
-        catch
+        TemplateEngine.BeginProfileSwitch();
+        try
         {
-            _profiles.Switch(previousId, CaptureProfile(next));
-            Main.ApplyProfile(previous);
-            throw;
+            _profiles.Switch(id, CaptureProfile(previous), () => Main.ApplyProfile(next), () =>
+            {
+                TemplateEngine.FinishProfileSwitch(restore: true);
+                Main.ApplyProfile(previous);
+            });
         }
+        finally { TemplateEngine.FinishProfileSwitch(restore: false); }
+        Overlayer.Scripting.PatchTagValues.PruneHidden();
+        next._clearProfileFocus = true;
+        OverlayDragEditor.Instance?.OnProfileChanged(next.CustomPositionsEnabled);
         _confirmProfileDelete = false;
     }
 
-    private void DrawProfilesSection()
+    internal void DrawProfilesSection(bool standalone = false)
     {
-        string title = AdvancedText("多配置", "Configuration profiles", "설정 프로필");
-        if (GUILayout.Button($"{(_profilesFold ? "▼" : "▷")} {title}")) _profilesFold = !_profilesFold;
-        if (!_profilesFold) return;
+        if (!standalone)
+        {
+            string title = AdvancedText("多配置", "Configuration profiles", "설정 프로필");
+            if (GUILayout.Button($"{(_profilesFold ? "▼" : "▷")} {title}")) _profilesFold = !_profilesFold;
+            if (!_profilesFold) return;
+        }
         if (_profiles == null) { GUILayout.Label(_profileStatus); return; }
         GUILayout.Label(AdvancedText("当前：", "Active: ", "현재: ") + _profiles.ActiveName);
         HelpLabel(AdvancedText("切换前自动保存当前配置。包含颜色、模板、动画和自定义行；游戏 JS 补丁的审批与启用状态全局共享，不会因切换而自动授权。",
@@ -125,7 +138,7 @@ public partial class Settings
             if (!active && GUILayout.Button(AdvancedText("切换", "Switch", "전환"), GUILayout.Width(70)))
             {
                 string id = p.Id;
-                _pendingProfileAction = () => SwitchProfile(id);
+                PendingProfileActions.Enqueue(() => SwitchProfile(id));
             }
             GUILayout.EndHorizontal();
         }
@@ -134,26 +147,32 @@ public partial class Settings
         if (GUILayout.Button(AdvancedText("新建默认配置", "New default", "기본 프로필 생성")))
         {
             string name = _profileName;
-            _pendingProfileAction = () =>
+            PendingProfileActions.Enqueue(() =>
             {
                 var defaults = CreateDefaultProfile();
                 _profiles.Create(name, CaptureProfile(defaults), CaptureProfile(Main.Settings));
-            };
+            });
         }
         if (GUILayout.Button(AdvancedText("复制当前配置", "Duplicate current", "현재 복제")))
         {
             string name = _profileName;
-            _pendingProfileAction = () => { var data = CaptureProfile(Main.Settings); _profiles.Create(name, data, data); };
+            PendingProfileActions.Enqueue(() =>
+            {
+                var data = CaptureProfile(this);
+                var current = ReferenceEquals(this, Main.Settings) ? data : CaptureProfile(Main.Settings);
+                _profiles.Create(name, data, current);
+            });
         }
         GUILayout.EndHorizontal();
         GUILayout.BeginHorizontal();
         if (GUILayout.Button(AdvancedText("重命名当前配置", "Rename current", "현재 이름 변경")))
         {
             string name = _profileName;
-            _pendingProfileAction = () => _profiles.Rename(_profiles.ActiveId, name, CaptureProfile(Main.Settings));
+            string id = _profiles.ActiveId;
+            PendingProfileActions.Enqueue(() => _profiles.Rename(id, name, CaptureProfile(Main.Settings)));
         }
         if (GUILayout.Button(AdvancedText("保存当前配置", "Save current", "현재 저장")))
-            _pendingProfileAction = () => Main.Settings.OnSaveGUI();
+            PendingProfileActions.Enqueue(() => Main.Settings.OnSaveGUI());
         GUILayout.EndHorizontal();
         _confirmProfileDelete = GUILayout.Toggle(_confirmProfileDelete, AdvancedText("确认删除非当前配置", "Confirm deletion of an inactive profile", "비활성 프로필 삭제 확인"));
         if (_confirmProfileDelete)
@@ -162,7 +181,7 @@ public partial class Settings
                 if (p.Id == _profiles.ActiveId) continue;
                 if (!GUILayout.Button(AdvancedText("删除：", "Delete: ", "삭제: ") + p.Name)) continue;
                 string id = p.Id;
-                _pendingProfileAction = () => { _profiles.Delete(id, CaptureProfile(Main.Settings)); _confirmProfileDelete = false; };
+                PendingProfileActions.Enqueue(() => { _profiles.Delete(id, CaptureProfile(Main.Settings)); _confirmProfileDelete = false; });
             }
         if (!string.IsNullOrEmpty(_profileStatus)) GUILayout.Label(_profileStatus);
     }

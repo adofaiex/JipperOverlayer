@@ -140,7 +140,7 @@ internal sealed class PatchScript
 }
 
 internal sealed class PatchInvocation(Type[] slots, Type returnType, object[] args, object result, bool isPrefix, bool ranOriginal,
-    IReadOnlyDictionary<string, object> controls)
+    IReadOnlyDictionary<string, object> controls, ISet<string> approvedTagNames)
 {
     private object[] _changedArgs;
     private Dictionary<string, object> _tagWrites;
@@ -202,13 +202,14 @@ internal sealed class PatchInvocation(Type[] slots, Type returnType, object[] ar
 
     internal void SetTag(JsValue key, JsValue value)
     {
-        if (!key.IsString() || !GameScriptControl.IsKey(key.AsString()) || !PatchTagValues.CanWrite(key.AsString()))
-            throw new PatchScriptException("setTag() requires a custom tag configured for game patches.");
+        string name = key.IsString() ? key.AsString() : null;
+        if (!GameScriptControl.IsKey(name) || !approvedTagNames.Contains(name))
+            throw new PatchScriptException("setTag() requires a custom tag configured when applying game patches.");
         object primitive = value.IsBoolean() ? PatchPrimitives.Write(typeof(bool), value)
             : value.IsNumber() ? PatchPrimitives.Write(typeof(double), value)
             : value.IsString() ? PatchPrimitives.Write(typeof(string), value)
             : throw new PatchScriptException("setTag() accepts a string, finite number or boolean.");
-        (_tagWrites ??= new(StringComparer.Ordinal))[key.AsString()] = primitive;
+        (_tagWrites ??= new(StringComparer.Ordinal))[name] = primitive;
     }
 
     internal void CommitTags(object owner) => PatchTagValues.Publish(owner, _tagWrites);

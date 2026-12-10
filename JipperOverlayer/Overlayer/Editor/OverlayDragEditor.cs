@@ -66,7 +66,7 @@ public class OverlayDragEditor : MonoBehaviour
     private Rect _window = new(20f, 60f, 400f, 460f);
     private Vector2 _panelScroll;
 
-    private OverlayHandle _selected = OverlayHandle.Main;
+    private OverlayHandle? _selected = OverlayHandle.Main;
     private bool _snap = true;
 
     // ===== 指针/手势状态 =====
@@ -109,6 +109,7 @@ public class OverlayDragEditor : MonoBehaviour
     private int _undoPushedKey = -1;
     /// <summary>本次编辑会话是否真的敲改过内容。只点进点出不该触发 Settings.json 原子写。</summary>
     private bool _numDirty;
+    private bool _clearFieldFocus;
     /// <summary>缓冲对应的数值。未持焦的框每帧都要判断「外部值变没变」才能决定是否
     /// 重排文本；不缓存就得逐帧对每个框格式化一次字符串（24 框 × ~90fps），持续制造垃圾。</summary>
     private readonly Dictionary<int, float> _numVals = new();
@@ -127,10 +128,7 @@ public class OverlayDragEditor : MonoBehaviour
     {
         if (Active == value) return;
         Active = value;
-        _undo.Clear();
-        _snapLineX = _snapLineY = float.NaN;
-        _pointerDown = _dragging = false;
-        _pressId = -1;
+        ResetEditingSession();
 
         var o = Overlay.Instance;
         if (value)
@@ -151,6 +149,26 @@ public class OverlayDragEditor : MonoBehaviour
             o?.RefreshVisibility();
             Main.Settings?.Save();
         }
+    }
+
+    internal void OnProfileChanged(bool positionsEnabled)
+    {
+        // A switch has already saved the outgoing settings. Do not save or enable offsets in the incoming profile.
+        if (!positionsEnabled) Active = false;
+        _selected = null;
+        ResetEditingSession();
+    }
+
+    private void ResetEditingSession()
+    {
+        _undo.Clear();
+        _snapLineX = _snapLineY = float.NaN;
+        _pointerDown = _dragging = false;
+        _pressId = -1;
+        InvalidateNumBuffers();
+        _focusNow = _focusLast = _undoPushedKey = -1;
+        _numDirty = false;
+        _clearFieldFocus = true;
     }
 
     // ===== 屏幕矩形 =====
@@ -471,6 +489,11 @@ public class OverlayDragEditor : MonoBehaviour
 
     private void DrawPanel(int id)
     {
+        if (_clearFieldFocus)
+        {
+            if (CurrentFocusKey() >= 0) GUI.FocusControl(null);
+            _clearFieldFocus = false;
+        }
         var o = Overlay.Instance;
         bool playable = o != null && o.GameObject != null && o.GameObject.activeSelf;
 
@@ -703,14 +726,14 @@ public class OverlayDragEditor : MonoBehaviour
     private void Nudge(float screenDx, float screenDy)
     {
         var o = Overlay.Instance;
-        if (o == null || !Available(_selected)) return;
-        var rt = o.GetHandleTransform(_selected);
+        if (o == null || _selected is not { } handle || !Available(handle)) return;
+        var rt = o.GetHandleTransform(handle);
         Vector2 scale = rt != null ? rt.lossyScale : Vector2.one;
         if (Mathf.Abs(scale.x) < 0.0001f) scale.x = 1f;
         if (Mathf.Abs(scale.y) < 0.0001f) scale.y = 1f;
         PushUndo();
-        Vector2 off = o.GetHandleOffset(_selected);
-        o.SetHandleOffset(_selected, off + new Vector2(screenDx / scale.x, -screenDy / scale.y));
+        Vector2 off = o.GetHandleOffset(handle);
+        o.SetHandleOffset(handle, off + new Vector2(screenDx / scale.x, -screenDy / scale.y));
         o.ApplyPositionOffsets();
         Main.Settings?.Save();
     }

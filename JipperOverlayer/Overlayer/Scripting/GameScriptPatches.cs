@@ -22,6 +22,7 @@ internal static class GameScriptPatches
         internal string Id;
         internal bool Paused;
         internal Dictionary<string, object> Controls;
+        internal HashSet<string> ApprovedTagNames;
         internal Type[] Slots;
         internal PatchScript Prefix, Postfix;
         internal long PrefixRetry, PostfixRetry;
@@ -30,7 +31,7 @@ internal static class GameScriptPatches
 
     internal static string Apply(bool enabled, IEnumerable<GameScriptPatch> defs) => Apply(enabled, defs, out _);
 
-    internal static string Apply(bool enabled, IEnumerable<GameScriptPatch> defs, out bool applied)
+    internal static string Apply(bool enabled, IEnumerable<GameScriptPatch> defs, out bool applied, string[] tagNames = null)
     {
         applied = false;
         lock (Sync)
@@ -38,6 +39,7 @@ internal static class GameScriptPatches
             if (!enabled) { Clear(); applied = true; return "JavaScript game patches disabled."; }
             var pending = new Dictionary<MethodBase, Entry>();
             var ids = new HashSet<string>(StringComparer.Ordinal);
+            var approvedTagNames = new HashSet<string>(tagNames ?? PatchTagValues.CaptureNames(), StringComparer.Ordinal);
             try
             {
                 if (defs != null) foreach (var def in defs)
@@ -53,6 +55,7 @@ internal static class GameScriptPatches
                     pending.Add(method, new Entry
                     {
                         Method = method, Id = def.Id, Paused = def.Paused, Controls = GameScriptControl.ReadValues(def.Controls),
+                        ApprovedTagNames = approvedTagNames,
                         Slots = Array.ConvertAll(method.GetParameters(), p => p.ParameterType), Prefix = prefix, Postfix = postfix,
                     });
                 }
@@ -176,7 +179,7 @@ internal static class GameScriptPatches
         try
         {
             _runningScript = true;
-            var invocation = new PatchInvocation(entry.Slots, entry.Method.ReturnType, args, result, prefix, ran, entry.Controls);
+            var invocation = new PatchInvocation(entry.Slots, entry.Method.ReturnType, args, result, prefix, ran, entry.Controls, entry.ApprovedTagNames);
             script.Execute(invocation);
             invocation.CommitArgs();
             invocation.CommitTags(entry);

@@ -50,8 +50,52 @@ internal static class ProductionTemplateChecks
         Check("frozen condition retains row", "wait", Engine.EvaluateFor(cond, first));
         Check("no cross-row freeze", cond, Engine.EvaluateFor(cond, second));
         PlaybackState.IsPaused = false;
+        var rebound = new TextMeshProUGUI();
+        Values[0] = 42;
+        Engine.TryApply("{TestCombo}", rebound);
+        PlaybackState.IsPaused = true;
+        Engine.RebindProfile();
+        Check("profile switch clears old live bindings", "0", Engine.LiveRowBindingCount.ToString());
+        Engine.TryApply(new string("{TestCombo}".ToCharArray()), rebound);
+        Check("identical template keeps its frozen number across profile switch", "42", rebound.text);
+        Engine.BeginProfileSwitch();
+        Check("different profile template does not borrow cached output", "{TestCombo:0.00}",
+            Engine.EvaluateFor("{TestCombo:0.00}", rebound));
+        Engine.FinishProfileSwitch(restore: true);
+        Check("failed switch restores a paused row's sample after trying a different template", "42",
+            Engine.EvaluateFor("{TestCombo}", rebound));
+        Engine.BeginProfileSwitch();
+        Engine.ResetSurface(rebound);
+        Engine.FinishProfileSwitch(restore: true);
+        Check("failed switch restores the sample when the new profile hid its row", "42",
+            Engine.EvaluateFor("{TestCombo}", rebound));
+        Engine.BeginProfileSwitch();
+        Engine.TryApply("", rebound);
+        Engine.FinishProfileSwitch(restore: true);
+        Engine.TryApply("{TestCombo}", rebound);
+        Check("failed switch restores the sample after trying built-in rendering", "42", rebound.text);
+        Engine.BeginProfileSwitch();
+        Engine.EvaluateFor("{TestCombo:0.00}", rebound);
+        Engine.FinishProfileSwitch(restore: false);
+        Check("successful switch keeps the new template state", "{TestCombo}", Engine.EvaluateFor("{TestCombo}", rebound));
+        int hostValue = 15;
+        var hostSampleRow = new TextMeshProUGUI();
+        string hostTemplate = "{TestCombo} {If(TestCombo >= 20, 'ready', 'wait')}";
+        Engine.TryApply(hostTemplate, hostSampleRow, 0, Color.white, readSample: name => name == "TestCombo" ? hostValue : null);
+        Check("host sample feeds paused text and conditions", "15 wait", hostSampleRow.text);
+        hostValue = 21;
+        Engine.RefreshLiveRows(true, false);
+        Check("periodic refresh keeps the host sample source", "21 ready", hostSampleRow.text);
+        Check("host sample is scoped to its bound row", "{TestCombo}", Engine.Evaluate("{TestCombo}"));
+        PlaybackState.IsPaused = false;
 
         const string pulse = "{Pulse(TestCombo >= 100,108,140,300,Linear):0.##}";
+        var switchedPulse = new object();
+        Values[0] = 0;
+        Engine.EvaluateFor(pulse, switchedPulse);
+        Values[0] = 100;
+        Engine.RebindProfile();
+        Check("profile switch baselines pulse instead of triggering a synthetic transition", "108", Engine.EvaluateFor(pulse, switchedPulse));
         Values[0] = 0;
         Check("pulse initial", "108", Engine.EvaluateFor(pulse, first));
         Check("second player baseline", "108", Engine.EvaluateFor(pulse, first, 1));
@@ -203,12 +247,24 @@ internal static class ProductionTemplateChecks
         Check("bounded loop fallback", "{BadScript}", Engine.Evaluate("{BadScript}"));
         Check("JS in inactive branch not executed", "ok", Engine.Evaluate("{If(true,'ok','{Unused}')}"));
         TextAnimationTriggerChecks.ScriptTagFreeze();
+        Registry.SetCustomTags(new[] { new CustomTagDef { Name = "HostScript", UseJavaScript = true, Script = "tag('TestCombo')" } }, true);
+        PlaybackState.IsPaused = true;
+        var firstHost = new TextMeshProUGUI();
+        var secondHost = new TextMeshProUGUI();
+        Engine.TryApply("{HostScript}", firstHost, 0, Color.white, readSample: name => name == "TestCombo" ? 11 : null);
+        Engine.TryApply("{HostScript}", secondHost, 0, Color.white, readSample: name => name == "TestCombo" ? 29 : null);
+        Check("custom JS reads the first host sample while paused", "11", firstHost.text);
+        Check("custom JS does not reuse another row's sample", "29", secondHost.text);
+        Engine.TryApply("{HostScript}", firstHost, 0, Color.white, readSample: _ => null);
+        Check("custom JS retains its own frozen result when the host source changes", "11", firstHost.text);
+        Check("custom JS host sample does not leak to unbound reads", "{HostScript}", Engine.Evaluate("{HostScript}"));
+        PlaybackState.IsPaused = false;
         var patchTag = new CustomTagDef { Name = "PatchValue", FromGamePatch = true, PatchDefault = "waiting" };
         Registry.SetCustomTags(new[] { patchTag, new CustomTagDef { Name = "Combo", FromGamePatch = true },
             new CustomTagDef { Name = "PatchWrapper", Template = "{PatchValue:0.0}" } });
         Check("patch tag defaults without read-only JS opt-in", "waiting", Engine.Evaluate("{PatchValue}"));
         Check("patch tag and wrappers are live", "True", Engine.NeedsLiveRefresh("{PatchWrapper}").ToString());
-        Check("built-in tag cannot be a patch destination", "False", PatchTagValues.CanWrite("Combo").ToString());
+        Check("built-in tag cannot be a patch destination", "False", Array.Exists(PatchTagValues.CaptureNames(), name => name == "Combo").ToString());
         var owner = new object();
         PatchTagValues.Publish(owner, new Dictionary<string, object> { ["PatchValue"] = 2.5 });
         Check("patch Tag formatting and nested templates", "2.5", Engine.Evaluate("{PatchWrapper}"));

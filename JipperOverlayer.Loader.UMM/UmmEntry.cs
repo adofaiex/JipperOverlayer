@@ -9,6 +9,12 @@ public static class UmmEntry
     public static bool Load(UnityModManager.ModEntry entry)
     {
         Main.Init(new UmmHandler(entry));
+        var closeInactiveProfiles = Main.RegisterInactiveProfileWindow(() => !entry.Active);
+        entry.OnUnload += _ =>
+        {
+            closeInactiveProfiles();
+            return true;
+        };
         return true;
     }
 }

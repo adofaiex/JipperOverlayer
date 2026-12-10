@@ -96,6 +96,8 @@ public class Overlay
     public ExtendedOverlayModule ExtendedOverlay;
     /// <summary>自定义文本行对应的运行时对象（与 Settings.CustomTexts 同序）。</summary>
     public readonly List<TextMeshProUGUI> CustomTexts = new();
+    // Keep template state attached to the row slot when switching profiles rebuilds its TMP object.
+    private readonly List<object> _customTemplateScopes = new();
     private string _customTextSignature;
     internal static readonly StringBuilder _textSb = new(256);
     private static readonly StringBuilder _judgementSb = new(128);
@@ -894,6 +896,7 @@ public class Overlay
     public void RefreshVisibility()
     {
         var s = Main.Settings;
+        if (ExtendedOverlay != null) ExtendedOverlay.DecimalPrecision = s.ExtendedDecimalPrecision;
         MaybeRebuildCustomTexts();
         bool coop = VersionSafe.IsCoopMode();
         int playerCount = coop ? VersionSafe.GetPlayerCount() : 1;
@@ -945,13 +948,13 @@ public class Overlay
 
     /// <summary>按配置增删文本对象。只有「行数 / 进栈方式 / 字号」变化才重建，
     /// 模板内容变化只换文字——否则拖动滑条时每帧销毁重建 TMP 会卡。 </summary>
-    internal void MaybeRebuildCustomTexts()
+    internal void MaybeRebuildCustomTexts(bool preserveTemplateState = false)
     {
         var lines = Main.Settings?.CustomTexts;
         var sig = BuildCustomSignature(lines);
         if (sig == _customTextSignature) return;
         _customTextSignature = sig;
-        RebuildCustomTexts(lines);
+        RebuildCustomTexts(lines, preserveTemplateState);
     }
 
     private static string BuildCustomSignature(List<CustomTextLine> lines)
@@ -979,9 +982,10 @@ public class Overlay
         if (index >= 0 && index < CustomTexts.Count && CustomTexts[index]) _textAnimations.PlayPreview(CustomTexts[index]);
     }
 
-    private void RebuildCustomTexts(List<CustomTextLine> lines)
+    private void RebuildCustomTexts(List<CustomTextLine> lines, bool preserveTemplateState)
     {
         _textAnimations.Clear();
+        if (!preserveTemplateState) _customTemplateScopes.Clear();
         for (int i = 0; i < CustomTexts.Count; i++)
             if (CustomTexts[i]) Object.Destroy(CustomTexts[i].gameObject);
         CustomTexts.Clear();
@@ -1033,6 +1037,7 @@ public class Overlay
             text.color = line != null && line.TextColor != null ? (Color)line.TextColor : Color.white;
             ShadowManager.ApplyShadow(text, line != null && line.EffectOverride && line.Effect != null
                 ? line.Effect : s.GetEffectForSlot(Settings.FontSlot.Main));
+            if (i == _customTemplateScopes.Count) _customTemplateScopes.Add(new object());
             CustomTexts.Add(text);
         }
         // 新建的行 localScale 默认 1，而全局「大小」是靠 UpdateSize() 往直接子节点写
@@ -1098,12 +1103,13 @@ public class Overlay
             if (!on)
             {
                 _textAnimations.Unbind(text);
-                TemplateEngine.ResetSurface(text);
+                TemplateEngine.ResetSurface(_customTemplateScopes[i]);
                 text.enabled = false;
                 continue;
             }
             text.enabled = true;
-            string resolved = _textAnimations.BindTemplate(text, line.AnimationGraph, TemplateEngine.EvaluateFor(line.Template, text), line.Template);
+            string resolved = _textAnimations.BindTemplate(text, line.AnimationGraph,
+                TemplateEngine.EvaluateFor(line.Template, _customTemplateScopes[i]), line.Template);
             if (text.text != resolved) text.text = resolved;
             var wantColor = line != null && line.TextColor != null ? (Color)line.TextColor : Color.white;
             if (text.color != wantColor) text.color = wantColor;
@@ -1813,6 +1819,7 @@ public class Overlay
         var s = Main.Settings;
         _musicTimeLabel = $"<color=white>{s.Labels.MusicTime}{s.Labels.MusicTimeSeparator}</color>";
         _mapTimeLabel = $"<color=white>{s.Labels.MapTime}{s.Labels.MapTimeSeparator}</color>";
+        MusicTimeCache = MapTimeCache = null;
         ExtendedOverlay?.InvalidateTimeCaches();
     }
 
@@ -1897,7 +1904,8 @@ public class Overlay
         ExtendedOverlay?.RefreshTiming();
         ExtendedOverlay?.RefreshHitOffset();
         UpdateProgress();     // 进度/检查点/进度条/最佳 + ExtendedOverlay State/Death/Start/Colors
-        UpdateTime();
+        ExtendedOverlay?.RefreshStart();
+        ExtendedOverlay?.RefreshTime();
         UpdateAccuracy();
         UpdateBPM();
         UpdateJudgement();

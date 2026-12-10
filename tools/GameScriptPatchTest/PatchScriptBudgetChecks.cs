@@ -9,7 +9,7 @@ internal static class PatchScriptBudgetChecks
     internal static void Run()
     {
         var controls = new BudgetControls();
-        PatchInvocation Invocation() => new(new[] { typeof(int) }, typeof(int), new object[] { 2 }, 4, true, false, controls);
+        PatchInvocation Invocation() => new(new[] { typeof(int) }, typeof(int), new object[] { 2 }, 4, true, false, controls, new HashSet<string>());
         var script = new PatchScript("control('value');", true);
         script.Execute(Invocation());
         controls.OnRead = () => Thread.Sleep(100);

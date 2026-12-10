@@ -18,10 +18,13 @@ internal sealed class GameScriptStateStore(string path, Action<string, string> w
         public int Version = 2;
         public bool Enabled;
         public List<GameScriptPatch> Applied = new();
+        public string[] TagNames;
     }
 
     private SavedState _state = new();
-    private ApplyGameScripts ApplyScripts => applyScripts ?? GameScriptPatches.Apply;
+    private string ApplyScripts(SavedState state, out bool applied) => applyScripts != null
+        ? applyScripts(true, state.Applied, out applied)
+        : GameScriptPatches.Apply(true, state.Applied, out applied, state.TagNames);
     internal IReadOnlyList<GameScriptPatch> Approved => _state.Applied;
 
     internal bool AttachDrafts(IEnumerable<GameScriptPatch> drafts)
@@ -49,6 +52,8 @@ internal sealed class GameScriptStateStore(string path, Action<string, string> w
             catch (DirectoryNotFoundException) { return null; }
             if (saved == null || saved.Version is not (1 or 2) || saved.Applied == null || saved.Applied.Count > MaxEntries)
                 return "Invalid game patch state; no patches restored.";
+            if (saved.TagNames != null && Array.Exists(saved.TagNames, name => !GameScriptControl.IsKey(name)))
+                return "Invalid approved game patch tag names; no patches restored.";
             var ids = new HashSet<string>(StringComparer.Ordinal);
             foreach (var patch in saved.Applied)
             {
@@ -77,15 +82,17 @@ internal sealed class GameScriptStateStore(string path, Action<string, string> w
                     ? null
                     : "Approved game patches are saved but disabled; Apply patches to retry them.";
             }
-            enabled = true;
-            string status = ApplyScripts(true, saved.Applied, out bool applied);
+            bool migrateTagNames = saved.TagNames == null;
+            saved.TagNames ??= PatchTagValues.CaptureNames();
+            string status = ApplyScripts(saved, out bool applied);
             if (applied)
             {
                 _state = saved;
                 AssociateDrafts(drafts, saved.Applied);
                 enabled = true;
                 dirty = !SameDrafts(drafts, saved.Applied);
-                return "Restored: " + status;
+                string restored = "Restored: " + status;
+                return migrateTagNames ? PersistAfterRuntime(saved, restored) : restored;
             }
             // Restore begins by clearing this owner's hooks. Keep the approved code visible,
             // but disable startup retries until the user explicitly applies it again.
@@ -114,7 +121,7 @@ internal sealed class GameScriptStateStore(string path, Action<string, string> w
             return PersistAfterRuntime(_state, "JavaScript game patches disabled.");
         }
 
-        var saved = new SavedState { Enabled = true };
+        var saved = new SavedState { Enabled = true, TagNames = PatchTagValues.CaptureNames() };
         AssociateDrafts(drafts, _state.Applied);
         if (drafts != null) foreach (var patch in drafts)
         {
@@ -135,7 +142,7 @@ internal sealed class GameScriptStateStore(string path, Action<string, string> w
             dirty = true;
             return "Not applied: enable at least one patch, or turn off the feature.";
         }
-        string status = ApplyScripts(true, saved.Applied, out bool applied);
+        string status = ApplyScripts(saved, out bool applied);
         if (!applied)
         {
             dirty = true;
@@ -196,7 +203,7 @@ internal sealed class GameScriptStateStore(string path, Action<string, string> w
         return "Approved control values updated.";
     }
 
-    private SavedState CopyState() => new() { Enabled = _state.Enabled, Applied = _state.Applied.ConvertAll(p => p.Copy()) };
+    private SavedState CopyState() => new() { Enabled = _state.Enabled, Applied = _state.Applied.ConvertAll(p => p.Copy()), TagNames = _state.TagNames };
     private bool TrySave(SavedState saved, out string error)
     {
         try { writeAtomic(path, JsonConvert.SerializeObject(saved, Formatting.Indented)); error = null; return true; }

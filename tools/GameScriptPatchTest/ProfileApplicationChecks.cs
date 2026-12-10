@@ -57,13 +57,20 @@ internal static class ProfileApplicationChecks
                 Check(next.State.Approved.Count == 0, "Switch does not reload revoked approvals from disk");
             }
             GameScriptPatches.Clear();
-            var approvedStore = new GameScriptStateStore(Path.Combine(dir, "approved.json"), File.WriteAllText);
+            string approvedPath = Path.Combine(dir, "approved.json");
+            var approvedStore = new GameScriptStateStore(approvedPath, File.WriteAllText);
             var approvedPatch = new GameScriptPatch
             {
-                Target = "Fixture::Compute(System.Int32)", Prefix = "skip(81);", Enabled = true,
+                Target = "Fixture::Compute(System.Int32)", Prefix = "setTag('ProfileValue', 81); skip(81);", Enabled = true,
             };
+            PatchTagValues.SetNames(Array.Empty<string>());
             approvedStore.Apply(true, new[] { approvedPatch }, out _);
-            previous = new Settings { EnableGameScriptPatches = true };
+            PatchTagValues.SetNames(new[] { "ProfileValue" });
+            Check(new Fixture().Compute(2) == 4, "A new visible tag cannot change the approved batch before Apply");
+            approvedStore.Apply(true, new[] { approvedPatch }, out _);
+            Check(new Fixture().Compute(2) == 81 && PatchTagValues.TryRead("ProfileValue", out _),
+                "Approved patch both publishes its tag and changes the result");
+            previous = new Settings { EnableGameScriptPatches = true, CustomTags = new[] { "ProfileValue" } };
             previous.SetState(approvedStore);
             Main.Arrange(previous, overlay, true);
             next = new Settings
@@ -75,6 +82,20 @@ internal static class ProfileApplicationChecks
             };
             Main.ApplyProfile(next);
             Check(new Fixture().Compute(2) == 81, "Switch keeps approved code, not the incoming profile's different draft");
+            Check(!PatchTagValues.TryRead("ProfileValue", out _), "A profile without the tag hides its output without breaking the patch");
+            Main.ApplyProfile(previous);
+            Check(PatchTagValues.TryRead("ProfileValue", out var previousValue) && (double)previousValue == 81,
+                "Rolling back application restores visibility of the last published value without running the hook");
+            Main.ApplyProfile(next);
+            PatchTagValues.PruneHidden();
+            var restarted = new GameScriptStateStore(approvedPath, File.WriteAllText);
+            restarted.Restore(next.GameScriptPatchList, out bool restoredEnabled, out _);
+            Check(restoredEnabled && new Fixture().Compute(2) == 81 && !PatchTagValues.TryRead("ProfileValue", out _),
+                "Restart from the profile without the tag restores the approved patch behavior");
+            PatchTagValues.SetNames(new[] { "ProfileValue" });
+            Check(new Fixture().Compute(2) == 81 && PatchTagValues.TryRead("ProfileValue", out _),
+                "The approved patch publishes again when the tag is visible");
+            PatchTagValues.SetNames(Array.Empty<string>());
             Check(next.GameScriptPatchList[0].Id == approvedStore.Approved[0].Id && next.DraftsDirty,
                 "Incoming draft associates with its existing approval and remains visibly dirty");
             Check(ReferenceEquals(next.State, approvedStore), "Successful approvals share the same owner across profiles");
@@ -119,7 +140,7 @@ namespace JipperOverlayer
         public int FontIndex;
         public bool LabelsDirty, EnableTagJavaScript, HideDebugText, EnableGameScriptPatches;
         public float Size = 1;
-        public object CustomTags;
+        public string[] CustomTags = Array.Empty<string>();
         public string ScriptPath;
         public List<GameScriptPatch> GameScriptPatchList = new();
         private GameScriptStateStore _gameScriptState;
@@ -152,7 +173,7 @@ namespace JipperOverlayer.Overlayer
         internal sealed class ObjectBoundary { public bool activeSelf = true; }
         internal readonly ObjectBoundary GameObject = new();
         internal float Scale = 1;
-        internal void MaybeRebuildCustomTexts() { }
+        internal void MaybeRebuildCustomTexts(bool preserveTemplateState = false) { }
         internal void ApplyFontToAll() { }
         internal void RefreshVisibility() { }
         internal void RefreshAllTexts() { }
@@ -162,7 +183,10 @@ namespace JipperOverlayer.Overlayer
 
 namespace JipperOverlayer.Overlayer.Tags
 {
-    internal static class TemplateEngine { internal static void ResetRuntime(bool clearBindings) { } }
+    internal static class TemplateEngine { internal static void RebindProfile() { } }
     internal static class GameTags { internal static void ResetAnimationStates() { } }
-    internal static class TagManager { internal static void SetCustomTags(object tags, bool enabled) { } }
+    internal static class TagManager
+    {
+        internal static void SetCustomTags(string[] tags, bool enabled, bool prunePatchValues = true) => Scripting.PatchTagValues.SetNames(tags, prunePatchValues);
+    }
 }

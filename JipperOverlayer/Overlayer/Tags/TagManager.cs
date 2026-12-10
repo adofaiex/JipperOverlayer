@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using JipperOverlayer.Overlayer.Scripting;
 
@@ -42,13 +43,16 @@ internal static class TagManager
         internal ScriptTagRuntime Runtime;
         internal bool Warned;
         internal readonly Dictionary<int, ScriptSample> Samples = new();
+        internal ConditionalWeakTable<object, Dictionary<int, ScriptSample>> HostSamples;
     }
     private readonly struct ScriptSample
     {
         internal readonly object Value;
         internal readonly long RetryAt;
         internal readonly bool Frozen;
-        internal ScriptSample(object value, long retryAt, bool frozen = false) { Value = value; RetryAt = retryAt; Frozen = frozen; }
+        internal readonly Func<string, object> HostSource;
+        internal ScriptSample(object value, long retryAt, bool frozen, Func<string, object> hostSource)
+        { Value = value; RetryAt = retryAt; Frozen = frozen; HostSource = hostSource; }
     }
     private static Dictionary<string, CustomEntry> CustomTags = new(StringComparer.Ordinal);
     private static bool _scriptsEnabled;
@@ -177,7 +181,7 @@ internal static class TagManager
     /// 注册/刷新用户自定义组合 tag（设置面板「自定义 tag」分区编辑，Settings 加载与 UI 变更时调用）。
     /// 名称仅限字母/数字/下划线；与内置 tag 重名的会被拒绝并告警。
     /// </summary>
-    public static void SetCustomTags(IEnumerable<CustomTagDef> defs, bool scriptsEnabled = false)
+    public static void SetCustomTags(IEnumerable<CustomTagDef> defs, bool scriptsEnabled = false, bool prunePatchValues = true)
     {
         var previous = CustomTags;
         CustomTags = new Dictionary<string, CustomEntry>(StringComparer.Ordinal);
@@ -204,7 +208,7 @@ internal static class TagManager
         }
         var names = new List<string>();
         foreach (var pair in CustomTags) if (pair.Value.IsPatchValue) names.Add(pair.Key);
-        PatchTagValues.SetNames(names);
+        PatchTagValues.SetNames(names, prunePatchValues);
     }
 
     internal static bool TryGetCustomTemplate(string name, out string template, out bool script)
@@ -225,6 +229,7 @@ internal static class TagManager
             || !TagArgParser.TrySplit(expression, out var name, out var args)
             || !Tags.TryGetValue(name, out var entry)
             || name == "EasedValue" || name == "MovingMan" || name == "ColorRange") return null;
+        if (TemplateEngine.TryReadHostSample(name, out var sample)) return sample;
         if (IsBlockedState(entry.State))
         {
             frozenInput = true;
@@ -238,13 +243,17 @@ internal static class TagManager
         result = null;
         if (!_scriptsEnabled || _scriptDepth != 0 || string.IsNullOrWhiteSpace(entry.Source)) return false;
         int player = CurrentPlayer;
-        if (entry.Samples.TryGetValue(player, out var cached) && Stopwatch.GetTimestamp() < cached.RetryAt)
+        var hostSample = TemplateEngine.HostSample;
+        var samples = hostSample.Surface == null ? entry.Samples
+            : (entry.HostSamples ??= new()).GetOrCreateValue(hostSample.Surface);
+        if (samples.TryGetValue(player, out var cached) && Stopwatch.GetTimestamp() < cached.RetryAt
+            && (ReferenceEquals(cached.HostSource, hostSample.Read) || (cached.Value == null && !cached.Frozen)))
         {
             result = cached.Value;
             if (cached.Frozen) TemplateEngine.MarkObservationFrozen();
             return result != null;
         }
-        object lastValue = entry.Samples.TryGetValue(player, out var previous) ? previous.Value : null;
+        object lastValue = samples.TryGetValue(player, out var previous) ? previous.Value : null;
         _scriptDepth++;
         bool completed = false;
         bool frozenInput = false;
@@ -270,10 +279,10 @@ internal static class TagManager
         finally
         {
             _scriptDepth--;
-            if (entry.Samples.Count >= 16 && !entry.Samples.ContainsKey(player)) entry.Samples.Clear();
+            if (samples.Count >= 16 && !samples.ContainsKey(player)) samples.Clear();
             long cooldown = completed || frozenInput ? Stopwatch.Frequency / 10 : Stopwatch.Frequency;
-            entry.Samples[player] = new ScriptSample(frozenInput ? lastValue : completed ? result : null,
-                Stopwatch.GetTimestamp() + cooldown, frozenInput);
+            samples[player] = new ScriptSample(frozenInput ? lastValue : completed ? result : null,
+                Stopwatch.GetTimestamp() + cooldown, frozenInput, hostSample.Read);
         }
     }
 
@@ -286,6 +295,7 @@ internal static class TagManager
         result = null;
         EnsureRegistered();
         if (string.IsNullOrEmpty(name)) return false;
+        if (TemplateEngine.TryReadHostSample(name, out result)) return true;
         if (!Tags.TryGetValue(name, out var entry))
         {
             // 用户自定义组合 tag：展开其模板片段（深度限制防环引用）。
